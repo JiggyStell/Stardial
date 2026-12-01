@@ -49,6 +49,19 @@ vi.mock("../services/database.js", () => ({
   closeDatabase: async () => {}
 }));
 
+// History routes require a bearer token. These tests cover the query contract,
+// not authentication, so act as an already-authenticated wallet.
+vi.mock("../middleware/auth-jwt.js", () => ({
+  authJwtMiddleware: (
+    req: { user?: { walletAddress: string } },
+    _res: unknown,
+    next: () => void
+  ) => {
+    req.user = { walletAddress: "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF" };
+    next();
+  }
+}));
+
 import { app } from "../index.js";
 
 
@@ -131,11 +144,26 @@ describe("Transaction History API", () => {
   });
 
   describe("GET /transactions/:txHash", () => {
-    it("should return 404 for non-existent transaction", async () => {
+    it("should return 404 for a well-formed but non-existent transaction hash", async () => {
+      const response = await request(app)
+        .get(`/transactions/${"f".repeat(64)}`);
+
+      expect(response.status).toBe(404);
+    });
+
+    it("should reject a malformed transaction hash before searching", async () => {
+      const response = await request(app)
+        .get(`/transactions/${"f".repeat(64)}`);
+
+      expect(response.status).toBe(400);
+      expect(response.body.code).toBe("VALIDATION_ERROR");
+    });
+
+    it("rejects a malformed transaction hash with 400", async () => {
       const response = await request(app)
         .get("/transactions/nonexistenthash123");
 
-      expect(response.status).toBe(404);
+      expect(response.status).toBe(400);
     });
 
     it("should reject empty transaction hash", async () => {

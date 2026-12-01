@@ -26,25 +26,30 @@ export const userRegistrationSchema = z.object({
     .min(8, "Password must be at least 8 characters")
     .max(72, "Password must be at most 72 characters")
     .optional(),
-});
+}).strict();
 
 
 // User response schema
 export const userResponseSchema = z.object({
   id: z.string().uuid(),
   walletAddress: z.string(),
-  email: z.string().optional(),
-  alias: z.string().optional(),
+  email: z.string().nullable().optional(),
+  alias: z.string().nullable().optional(),
   role: z.enum(USER_ROLES),
   isActive: z.boolean(),
   createdAt: z.string(),
   updatedAt: z.string(),
 });
 
-export const userUpdateSchema = z.object({
-  email: userRegistrationSchema.shape.email,
-  alias: userRegistrationSchema.shape.alias,
-}).strict();
+export const userUpdateSchema = z
+  .object({
+    email: userRegistrationSchema.shape.email,
+    alias: userRegistrationSchema.shape.alias,
+  })
+  .strict()
+  .refine((value) => value.email !== undefined || value.alias !== undefined, {
+    message: "At least one of email or alias must be provided",
+  });
 
 export type UserUpdate = z.infer<typeof userUpdateSchema>;
 

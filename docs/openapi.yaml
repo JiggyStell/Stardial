@@ -23,22 +23,30 @@ components:
       properties:
         error:
           type: string
-          description: Machine-readable error code
+          description: Lowercase machine-readable error identifier
+        code:
+          type: string
+          description: Uppercase machine-readable error code
         message:
           type: string
           description: Human-readable error message
         requestId:
           type: string
-          description: Request correlation ID
+          description: Request correlation ID, also sent in X-Request-ID
         details:
           type: object
           additionalProperties:
             nullable: true
-          description: Additional error context
+          description: Additional error context; empty object when absent
       required:
         - error
+        - code
+        - message
+        - requestId
+        - details
       example:
-        error: VALIDATION_ERROR
+        error: validation_error
+        code: VALIDATION_ERROR
         message: collaborators basisPoints must sum to exactly 10000
         requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
         details:
@@ -57,12 +65,17 @@ components:
           type: string
         token:
           type: string
-        balance:
-          type: string
-        totalDistributed:
-          type: string
         locked:
           type: boolean
+        totalDistributed:
+          type: string
+        distributionRound:
+          type: integer
+        balance:
+          type: string
+        expiresAt:
+          type: string
+          nullable: true
         collaborators:
           type: array
           items:
@@ -73,21 +86,109 @@ components:
               alias:
                 type: string
               basisPoints:
-                type: number
+                type: integer
             required:
               - address
               - alias
               - basisPoints
+        participantPaymentStatuses:
+          type: array
+          nullable: true
+          items:
+            type: object
+            properties:
+              address:
+                type: string
+              alias:
+                type: string
+                nullable: true
+              basisPoints:
+                type: integer
+              status:
+                type: string
+                enum:
+                  - paid
+                  - pending
+                  - failed
+                  - unpaid
+              roundId:
+                type: string
+                nullable: true
+              lastUpdated:
+                type: number
+                nullable: true
+            required:
+              - address
+              - alias
+              - basisPoints
+              - status
+              - roundId
+              - lastUpdated
       required:
         - projectId
         - title
         - projectType
         - owner
         - token
-        - balance
-        - totalDistributed
         - locked
+        - totalDistributed
+        - distributionRound
+        - balance
+        - expiresAt
         - collaborators
+        - participantPaymentStatuses
+    ProjectList:
+      type: object
+      properties:
+        projects:
+          type: array
+          items:
+            type: object
+            properties:
+              projectId:
+                type: string
+              title:
+                type: string
+              projectType:
+                type: string
+              owner:
+                type: string
+              token:
+                type: string
+              locked:
+                type: boolean
+              totalDistributed:
+                type: string
+              distributionRound:
+                type: integer
+            required:
+              - projectId
+              - title
+              - projectType
+              - owner
+              - token
+              - locked
+              - totalDistributed
+              - distributionRound
+        total:
+          type: integer
+          minimum: 0
+        start:
+          type: integer
+          minimum: 0
+        limit:
+          type: integer
+          minimum: 0
+          exclusiveMinimum: true
+        hasMore:
+          type: boolean
+        nextCursor:
+          type: string
+          nullable: true
+      required:
+        - projects
+        - total
+        - nextCursor
     XdrResponse:
       type: object
       properties:
@@ -102,6 +203,10 @@ components:
               type: string
             sourceAccount:
               type: string
+            sequenceNumber:
+              type: string
+            fee:
+              type: string
             operation:
               type: string
           required:
@@ -112,41 +217,40 @@ components:
       required:
         - xdr
         - metadata
+    ClaimableInfo:
+      type: object
+      properties:
+        claimed:
+          type: string
+          description: Cumulative amount already claimed, in stroops
+        distribution_round:
+          type: integer
+          minimum: 0
+          description: Latest distribution round observed for this claim
+        last_claim_amount:
+          type: string
+          description: Amount claimed in the most recent self-service claim, in stroops
+      required:
+        - claimed
+        - distribution_round
+        - last_claim_amount
     ClaimableResponse:
       type: object
       properties:
         projectId:
           type: string
           description: The project ID
-        collaborator:
+        address:
           type: string
           description: Stellar address of the collaborator
         claimable:
-          type: string
-          description: Amount available to claim, in stroops
-        claimed:
-          type: string
-          description: Amount already claimed, in stroops
-        total:
-          type: string
-          description: Total allocated (claimed + claimable), in stroops
+          allOf:
+            - $ref: "#/components/schemas/ClaimableInfo"
+            - description: On-chain claimable payout state for the collaborator
       required:
         - projectId
-        - collaborator
+        - address
         - claimable
-        - claimed
-        - total
-    AdminStatus:
-      type: object
-      properties:
-        admin:
-          type: string
-          nullable: true
-        isPaused:
-          type: boolean
-      required:
-        - admin
-        - isPaused
     HealthResponse:
       type: object
       properties:
@@ -173,6 +277,7 @@ components:
             - up
             - degraded
             - down
+            - unknown
         latencyMs:
           type: number
           description: Round-trip latency of the underlying check, in milliseconds
@@ -243,9 +348,15 @@ components:
             investigate, don't page); \"not_ready\" -> 503 (env invalid or a
             dependency is fully down, unchanged from the legacy binary
             contract)."
+        version:
+          type: string
+          description: Running service version
         error:
           type: string
-          description: Error code if not ready
+          description: Lowercase error identifier if not ready
+        code:
+          type: string
+          description: Uppercase error code if not ready
         message:
           type: string
           description: Error message if not ready
@@ -257,6 +368,11 @@ components:
         requestId:
           type: string
           description: Request ID for tracing
+        details:
+          type: object
+          additionalProperties:
+            nullable: true
+          description: Additional diagnostic context
         components:
           $ref: "#/components/schemas/ReadinessComponents"
       required:
@@ -588,13 +704,26 @@ paths:
           in: query
       responses:
         "200":
-          description: List of projects
+          description: Paginated list of projects
           content:
             application/json:
               schema:
-                type: array
-                items:
-                  $ref: "#/components/schemas/Project"
+                $ref: "#/components/schemas/ProjectList"
+              example:
+                projects:
+                  - projectId: afrobeats_001
+                    title: Afrobeats Collective Vol. 1
+                    projectType: music
+                    owner: GBJRKIYXAAFD3NZCWJXGUTNKYUQFZC2ANS6LRMBPJCE4IZSMJJMZPQBT
+                    token: CDOVDY3MZDG7PHCGVP7EP2EKQ2ENV26DZW6FKLBRN42LOGIZGXZV3WX5
+                    locked: false
+                    totalDistributed: "0"
+                    distributionRound: 0
+                total: 1
+                start: 0
+                limit: 10
+                hasMore: false
+                nextCursor: null
         "400":
           description: Validation error
           content:
@@ -608,7 +737,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: RATE_LIMIT_EXCEEDED
+                details: {}
+                error: rate_limited
+                code: RATE_LIMITED
                 message: Too many requests. Please retry after the rate limit window.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
         "500":
@@ -618,7 +749,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: INTERNAL_ERROR
+                details: {}
+                error: internal_error
+                code: INTERNAL_ERROR
                 message: An unexpected error occurred. Please try again later.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
         "502":
@@ -628,7 +761,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: BAD_GATEWAY
+                details: {}
+                error: rpc_error
+                code: RPC_ERROR
                 message: The Stellar network RPC call failed. Please retry.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
     post:
@@ -707,6 +842,7 @@ paths:
                       - address
                       - alias
                       - basisPoints
+                    additionalProperties: false
                   minItems: 2
                 expiresAt:
                   type: string
@@ -718,6 +854,7 @@ paths:
                 - projectType
                 - token
                 - collaborators
+              additionalProperties: false
             example:
               owner: GBJRKIYXAAFD3NZCWJXGUTNKYUQFZC2ANS6LRMBPJCE4IZSMJJMZPQBT
               projectId: afrobeats_001
@@ -744,6 +881,8 @@ paths:
                   contractId: CAGR5U5IBEPFVJDZPZUXXNCPXAHNZ6TWVIUTI5RLRH3SZSU4O2VXDOPF
                   networkPassphrase: Test SDF Network ; September 2015
                   sourceAccount: GBJRKIYXAAFD3NZCWJXGUTNKYUQFZC2ANS6LRMBPJCE4IZSMJJMZPQBT
+                  sequenceNumber: "1"
+                  fee: "100"
                   operation: create_project
         "400":
           description: Validation error
@@ -752,12 +891,13 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: VALIDATION_ERROR
-                message: collaborators basisPoints must sum to exactly 10000
-                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
                 details:
                   path:
                     - collaborators
+                error: validation_error
+                code: VALIDATION_ERROR
+                message: collaborators basisPoints must sum to exactly 10000
+                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
         "409":
           description: Conflict with existing resource
           content:
@@ -765,6 +905,7 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
+                details: {}
                 error: IDEMPOTENCY_KEY_CONFLICT
                 code: IDEMPOTENCY_KEY_CONFLICT
                 message: Idempotency-Key was already used with a different request payload.
@@ -776,7 +917,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: INTERNAL_ERROR
+                details: {}
+                error: internal_error
+                code: INTERNAL_ERROR
                 message: An unexpected error occurred. Please try again later.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
         "502":
@@ -786,7 +929,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: BAD_GATEWAY
+                details: {}
+                error: rpc_error
+                code: RPC_ERROR
                 message: The Stellar network RPC call failed. Please retry.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
   /splits/{projectId}:
@@ -802,7 +947,10 @@ paths:
             minLength: 1
             maxLength: 32
             pattern: ^[a-zA-Z0-9_]+$
+            example: afrobeats_001
+            description: Project ID
           required: true
+          description: Project ID
           name: projectId
           in: path
       responses:
@@ -812,6 +960,37 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/Project"
+              example:
+                projectId: afrobeats_001
+                title: Afrobeats Collective Vol. 1
+                projectType: music
+                owner: GBJRKIYXAAFD3NZCWJXGUTNKYUQFZC2ANS6LRMBPJCE4IZSMJJMZPQBT
+                token: CDOVDY3MZDG7PHCGVP7EP2EKQ2ENV26DZW6FKLBRN42LOGIZGXZV3WX5
+                locked: false
+                totalDistributed: "0"
+                distributionRound: 0
+                balance: "50000000"
+                expiresAt: null
+                collaborators:
+                  - address: GCZTK3PNYXCVF7Z3ELVELEJZ7BVGPGPVJ3NVZNI7O6DVCHPA4JU6LXRV
+                    alias: Producer
+                    basisPoints: 6000
+                  - address: GBG234UA6RBPDD5K6FHMQXHUXB5ALOENQGH24Y3W4ERX2YJNQ4MK4V25
+                    alias: Vocalist
+                    basisPoints: 4000
+                participantPaymentStatuses:
+                  - address: GCZTK3PNYXCVF7Z3ELVELEJZ7BVGPGPVJ3NVZNI7O6DVCHPA4JU6LXRV
+                    alias: Producer
+                    basisPoints: 6000
+                    status: unpaid
+                    roundId: null
+                    lastUpdated: null
+                  - address: GBG234UA6RBPDD5K6FHMQXHUXB5ALOENQGH24Y3W4ERX2YJNQ4MK4V25
+                    alias: Vocalist
+                    basisPoints: 4000
+                    status: unpaid
+                    roundId: null
+                    lastUpdated: null
         "400":
           description: Validation error
           content:
@@ -825,7 +1004,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: NOT_FOUND
+                details: {}
+                error: not_found
+                code: NOT_FOUND
                 message: Project afrobeats_001 does not exist.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
         "500":
@@ -835,7 +1016,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: INTERNAL_ERROR
+                details: {}
+                error: internal_error
+                code: INTERNAL_ERROR
                 message: An unexpected error occurred. Please try again later.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
         "502":
@@ -845,7 +1028,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: BAD_GATEWAY
+                details: {}
+                error: rpc_error
+                code: RPC_ERROR
                 message: The Stellar network RPC call failed. Please retry.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
   /splits/{projectId}/lock:
@@ -862,7 +1047,10 @@ paths:
             minLength: 1
             maxLength: 32
             pattern: ^[a-zA-Z0-9_]+$
+            example: afrobeats_001
+            description: Project ID
           required: true
+          description: Project ID
           name: projectId
           in: path
       requestBody:
@@ -877,6 +1065,9 @@ paths:
                   description: owner
               required:
                 - owner
+              additionalProperties: false
+            example:
+              owner: GBJRKIYXAAFD3NZCWJXGUTNKYUQFZC2ANS6LRMBPJCE4IZSMJJMZPQBT
       responses:
         "200":
           description: Unsigned transaction XDR
@@ -884,6 +1075,15 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/XdrResponse"
+              example:
+                xdr: AAAAAgAAAAC5tRUXpDqRcTvpvKF...(truncated unsigned transaction envelope)
+                metadata:
+                  contractId: CAGR5U5IBEPFVJDZPZUXXNCPXAHNZ6TWVIUTI5RLRH3SZSU4O2VXDOPF
+                  networkPassphrase: Test SDF Network ; September 2015
+                  sourceAccount: GBJRKIYXAAFD3NZCWJXGUTNKYUQFZC2ANS6LRMBPJCE4IZSMJJMZPQBT
+                  sequenceNumber: "1"
+                  fee: "100"
+                  operation: lock_project
         "400":
           description: Validation error
           content:
@@ -896,15 +1096,15 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiError"
-              example: &a1
+              example:
+                details: &a1
+                  remediation:
+                    message: Only the project owner can perform this action.
+                    action: Switch Wallet
                 error: unauthorized
                 code: UNAUTHORIZED
                 message: Caller is not the project owner
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
-                details:
-                  remediation:
-                    message: Only the project owner can perform this action.
-                    action: Switch Wallet
         "404":
           description: Resource not found
           content:
@@ -912,7 +1112,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: NOT_FOUND
+                details: {}
+                error: not_found
+                code: NOT_FOUND
                 message: Project afrobeats_001 does not exist.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
         "500":
@@ -922,7 +1124,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: INTERNAL_ERROR
+                details: {}
+                error: internal_error
+                code: INTERNAL_ERROR
                 message: An unexpected error occurred. Please try again later.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
         "502":
@@ -932,7 +1136,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: BAD_GATEWAY
+                details: {}
+                error: rpc_error
+                code: RPC_ERROR
                 message: The Stellar network RPC call failed. Please retry.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
   /splits/{projectId}/deposit:
@@ -977,9 +1183,11 @@ paths:
                 - from
                 - amount
                 - token
+              additionalProperties: false
             example:
               from: GCZTK3PNYXCVF7Z3ELVELEJZ7BVGPGPVJ3NVZNI7O6DVCHPA4JU6LXRV
               amount: 50000000
+              token: CDOVDY3MZDG7PHCGVP7EP2EKQ2ENV26DZW6FKLBRN42LOGIZGXZV3WX5
       responses:
         "200":
           description: Unsigned transaction XDR
@@ -992,7 +1200,9 @@ paths:
                 metadata:
                   contractId: CAGR5U5IBEPFVJDZPZUXXNCPXAHNZ6TWVIUTI5RLRH3SZSU4O2VXDOPF
                   networkPassphrase: Test SDF Network ; September 2015
-                  sourceAccount: GBJRKIYXAAFD3NZCWJXGUTNKYUQFZC2ANS6LRMBPJCE4IZSMJJMZPQBT
+                  sourceAccount: GCZTK3PNYXCVF7Z3ELVELEJZ7BVGPGPVJ3NVZNI7O6DVCHPA4JU6LXRV
+                  sequenceNumber: "1"
+                  fee: "100"
                   operation: deposit
         "400":
           description: Validation error
@@ -1001,12 +1211,13 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: VALIDATION_ERROR
-                message: amount must be greater than 0
-                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
                 details:
                   path:
                     - amount
+                error: validation_error
+                code: VALIDATION_ERROR
+                message: amount must be greater than 0
+                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
         "404":
           description: Resource not found
           content:
@@ -1014,7 +1225,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: NOT_FOUND
+                details: {}
+                error: not_found
+                code: NOT_FOUND
                 message: Project afrobeats_001 does not exist.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
         "500":
@@ -1024,7 +1237,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: INTERNAL_ERROR
+                details: {}
+                error: internal_error
+                code: INTERNAL_ERROR
                 message: An unexpected error occurred. Please try again later.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
         "502":
@@ -1034,7 +1249,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: BAD_GATEWAY
+                details: {}
+                error: rpc_error
+                code: RPC_ERROR
                 message: The Stellar network RPC call failed. Please retry.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
   /splits/{projectId}/metadata:
@@ -1052,7 +1269,10 @@ paths:
             minLength: 1
             maxLength: 32
             pattern: ^[a-zA-Z0-9_]+$
+            example: afrobeats_001
+            description: Project ID
           required: true
+          description: Project ID
           name: projectId
           in: path
       requestBody:
@@ -1072,6 +1292,10 @@ paths:
               required:
                 - owner
               additionalProperties: false
+            example:
+              owner: GBJRKIYXAAFD3NZCWJXGUTNKYUQFZC2ANS6LRMBPJCE4IZSMJJMZPQBT
+              title: Afrobeats Collective Vol. 1 (Deluxe)
+              projectType: music
       responses:
         "200":
           description: Unsigned transaction XDR
@@ -1079,6 +1303,15 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/XdrResponse"
+              example:
+                xdr: AAAAAgAAAAC5tRUXpDqRcTvpvKF...(truncated unsigned transaction envelope)
+                metadata:
+                  contractId: CAGR5U5IBEPFVJDZPZUXXNCPXAHNZ6TWVIUTI5RLRH3SZSU4O2VXDOPF
+                  networkPassphrase: Test SDF Network ; September 2015
+                  sourceAccount: GBJRKIYXAAFD3NZCWJXGUTNKYUQFZC2ANS6LRMBPJCE4IZSMJJMZPQBT
+                  sequenceNumber: "1"
+                  fee: "100"
+                  operation: update_project_metadata
         "400":
           description: Validation error
           content:
@@ -1091,7 +1324,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiError"
-              example: *a1
+              example:
+                details: *a1
+                error: unauthorized
+                code: UNAUTHORIZED
+                message: Caller is not the project owner
+                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
         "404":
           description: Resource not found
           content:
@@ -1099,7 +1337,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: NOT_FOUND
+                details: {}
+                error: not_found
+                code: NOT_FOUND
                 message: Project afrobeats_001 does not exist.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
         "500":
@@ -1109,7 +1349,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: INTERNAL_ERROR
+                details: {}
+                error: internal_error
+                code: INTERNAL_ERROR
                 message: An unexpected error occurred. Please try again later.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
         "502":
@@ -1119,7 +1361,141 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: BAD_GATEWAY
+                details: {}
+                error: rpc_error
+                code: RPC_ERROR
+                message: The Stellar network RPC call failed. Please retry.
+                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
+  /splits/{projectId}/expiration:
+    patch:
+      summary: Configure or clear a project expiration timestamp
+      description: Sets or clears the expiration timestamp for a split project.
+        Rejected with 401 UNAUTHORIZED when `owner` is not the on-chain project
+        owner.
+      tags:
+        - Splits
+      parameters:
+        - schema:
+            type: string
+            minLength: 1
+            maxLength: 32
+            pattern: ^[a-zA-Z0-9_]+$
+            example: afrobeats_001
+            description: Project ID
+          required: true
+          description: Project ID
+          name: projectId
+          in: path
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                owner:
+                  type: string
+                  minLength: 1
+                  description: owner
+                expiresAt:
+                  type: string
+                  nullable: true
+                  format: date-time
+              required:
+                - owner
+                - expiresAt
+              additionalProperties: false
+            example:
+              owner: GBJRKIYXAAFD3NZCWJXGUTNKYUQFZC2ANS6LRMBPJCE4IZSMJJMZPQBT
+              expiresAt: 2028-01-01T00:00:00.000Z
+      responses:
+        "200":
+          description: Updated project expiration record
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  projectId:
+                    type: string
+                  owner:
+                    type: string
+                  expiresAt:
+                    type: string
+                    nullable: true
+                  updatedAt:
+                    type: string
+                required:
+                  - projectId
+                  - owner
+                  - expiresAt
+              example:
+                projectId: afrobeats_001
+                owner: GBJRKIYXAAFD3NZCWJXGUTNKYUQFZC2ANS6LRMBPJCE4IZSMJJMZPQBT
+                expiresAt: 2028-01-01T00:00:00.000Z
+        "400":
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+              example:
+                details: *a1
+                error: unauthorized
+                code: UNAUTHORIZED
+                message: Caller is not the project owner
+                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
+        "404":
+          description: Resource not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+              example:
+                details: {}
+                error: not_found
+                code: NOT_FOUND
+                message: Project afrobeats_001 does not exist.
+                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
+        "409":
+          description: Conflict with existing resource
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+              example:
+                details: {}
+                error: conflict
+                code: CONFLICT
+                message: A project with ID "afrobeats_001" already exists.
+                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+              example:
+                details: {}
+                error: internal_error
+                code: INTERNAL_ERROR
+                message: An unexpected error occurred. Please try again later.
+                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
+        "502":
+          description: Upstream RPC or contract error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+              example:
+                details: {}
+                error: rpc_error
+                code: RPC_ERROR
                 message: The Stellar network RPC call failed. Please retry.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
   /splits/{projectId}/collaborators:
@@ -1176,10 +1552,12 @@ paths:
                       - address
                       - alias
                       - basisPoints
+                    additionalProperties: false
                   minItems: 2
               required:
                 - owner
                 - collaborators
+              additionalProperties: false
             example:
               owner: GBJRKIYXAAFD3NZCWJXGUTNKYUQFZC2ANS6LRMBPJCE4IZSMJJMZPQBT
               collaborators:
@@ -1202,6 +1580,8 @@ paths:
                   contractId: CAGR5U5IBEPFVJDZPZUXXNCPXAHNZ6TWVIUTI5RLRH3SZSU4O2VXDOPF
                   networkPassphrase: Test SDF Network ; September 2015
                   sourceAccount: GBJRKIYXAAFD3NZCWJXGUTNKYUQFZC2ANS6LRMBPJCE4IZSMJJMZPQBT
+                  sequenceNumber: "1"
+                  fee: "100"
                   operation: update_collaborators
         "400":
           description: Validation error
@@ -1210,19 +1590,25 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: VALIDATION_ERROR
-                message: duplicate collaborator address found
-                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
                 details:
                   path:
                     - collaborators
+                error: validation_error
+                code: VALIDATION_ERROR
+                message: duplicate collaborator address found
+                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
         "401":
           description: Authentication required
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiError"
-              example: *a1
+              example:
+                details: *a1
+                error: unauthorized
+                code: UNAUTHORIZED
+                message: Caller is not the project owner
+                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
         "404":
           description: Resource not found
           content:
@@ -1230,7 +1616,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: NOT_FOUND
+                details: {}
+                error: not_found
+                code: NOT_FOUND
                 message: Project afrobeats_001 does not exist.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
         "500":
@@ -1240,7 +1628,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: INTERNAL_ERROR
+                details: {}
+                error: internal_error
+                code: INTERNAL_ERROR
                 message: An unexpected error occurred. Please try again later.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
         "502":
@@ -1250,7 +1640,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: BAD_GATEWAY
+                details: {}
+                error: rpc_error
+                code: RPC_ERROR
                 message: The Stellar network RPC call failed. Please retry.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
   /splits/{projectId}/distribute:
@@ -1281,6 +1673,7 @@ paths:
                 sourceAddress:
                   type: string
                   minLength: 1
+              additionalProperties: false
             example:
               sourceAddress: GBJRKIYXAAFD3NZCWJXGUTNKYUQFZC2ANS6LRMBPJCE4IZSMJJMZPQBT
       responses:
@@ -1296,6 +1689,8 @@ paths:
                   contractId: CAGR5U5IBEPFVJDZPZUXXNCPXAHNZ6TWVIUTI5RLRH3SZSU4O2VXDOPF
                   networkPassphrase: Test SDF Network ; September 2015
                   sourceAccount: GBJRKIYXAAFD3NZCWJXGUTNKYUQFZC2ANS6LRMBPJCE4IZSMJJMZPQBT
+                  sequenceNumber: "1"
+                  fee: "100"
                   operation: distribute
         "400":
           description: Validation error
@@ -1304,12 +1699,13 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: VALIDATION_ERROR
-                message: Invalid projectId format.
-                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
                 details:
                   path:
                     - projectId
+                error: validation_error
+                code: VALIDATION_ERROR
+                message: Invalid projectId format.
+                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
         "404":
           description: Resource not found
           content:
@@ -1317,7 +1713,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: NOT_FOUND
+                details: {}
+                error: not_found
+                code: NOT_FOUND
                 message: Project afrobeats_001 does not exist.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
         "500":
@@ -1327,7 +1725,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: INTERNAL_ERROR
+                details: {}
+                error: internal_error
+                code: INTERNAL_ERROR
                 message: An unexpected error occurred. Please try again later.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
         "502":
@@ -1337,14 +1737,17 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: BAD_GATEWAY
+                details: {}
+                error: rpc_error
+                code: RPC_ERROR
                 message: The Stellar network RPC call failed. Please retry.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
-  /splits/{projectId}/claimable/{collaborator}:
+  /splits/{projectId}/claimable/{address}:
     get:
       summary: Get claimable payout information for a collaborator
-      description: Returns the claimable, claimed, and total allocated amounts for a
-        collaborator on a project.
+      description: Returns the validated on-chain claimable payout state (`claimed`,
+        `distribution_round`, `last_claim_amount`) for a collaborator on a
+        project.
       tags:
         - Splits
       parameters:
@@ -1353,7 +1756,10 @@ paths:
             minLength: 1
             maxLength: 32
             pattern: ^[a-zA-Z0-9_]+$
+            example: afrobeats_001
+            description: Project ID
           required: true
+          description: Project ID
           name: projectId
           in: path
         - schema:
@@ -1362,7 +1768,7 @@ paths:
             description: Stellar address of the collaborator
           required: true
           description: Stellar address of the collaborator
-          name: collaborator
+          name: address
           in: path
       responses:
         "200":
@@ -1371,6 +1777,13 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ClaimableResponse"
+              example:
+                projectId: afrobeats_001
+                address: GCZTK3PNYXCVF7Z3ELVELEJZ7BVGPGPVJ3NVZNI7O6DVCHPA4JU6LXRV
+                claimable:
+                  claimed: "3000000"
+                  distribution_round: 2
+                  last_claim_amount: "1500000"
         "400":
           description: Validation error
           content:
@@ -1384,7 +1797,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: NOT_FOUND
+                details: {}
+                error: not_found
+                code: NOT_FOUND
                 message: Project afrobeats_001 does not exist.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
         "500":
@@ -1394,7 +1809,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: INTERNAL_ERROR
+                details: {}
+                error: internal_error
+                code: INTERNAL_ERROR
                 message: An unexpected error occurred. Please try again later.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
         "502":
@@ -1404,7 +1821,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: BAD_GATEWAY
+                details: {}
+                error: rpc_error
+                code: RPC_ERROR
                 message: The Stellar network RPC call failed. Please retry.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
   /splits/{projectId}/claim:
@@ -1420,7 +1839,10 @@ paths:
             minLength: 1
             maxLength: 32
             pattern: ^[a-zA-Z0-9_]+$
+            example: afrobeats_001
+            description: Project ID
           required: true
+          description: Project ID
           name: projectId
           in: path
       requestBody:
@@ -1435,6 +1857,9 @@ paths:
                   description: collaborator address performing the claim
               required:
                 - claimer
+              additionalProperties: false
+            example:
+              claimer: GCZTK3PNYXCVF7Z3ELVELEJZ7BVGPGPVJ3NVZNI7O6DVCHPA4JU6LXRV
       responses:
         "200":
           description: Unsigned transaction XDR
@@ -1442,6 +1867,15 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/XdrResponse"
+              example:
+                xdr: AAAAAgAAAAC5tRUXpDqRcTvpvKF...(truncated unsigned transaction envelope)
+                metadata:
+                  contractId: CAGR5U5IBEPFVJDZPZUXXNCPXAHNZ6TWVIUTI5RLRH3SZSU4O2VXDOPF
+                  networkPassphrase: Test SDF Network ; September 2015
+                  sourceAccount: GCZTK3PNYXCVF7Z3ELVELEJZ7BVGPGPVJ3NVZNI7O6DVCHPA4JU6LXRV
+                  sequenceNumber: "1"
+                  fee: "100"
+                  operation: claim
         "400":
           description: Validation error
           content:
@@ -1455,7 +1889,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: NOT_FOUND
+                details: {}
+                error: not_found
+                code: NOT_FOUND
                 message: Project afrobeats_001 does not exist.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
         "500":
@@ -1465,7 +1901,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: INTERNAL_ERROR
+                details: {}
+                error: internal_error
+                code: INTERNAL_ERROR
                 message: An unexpected error occurred. Please try again later.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
         "502":
@@ -1475,7 +1913,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: BAD_GATEWAY
+                details: {}
+                error: rpc_error
+                code: RPC_ERROR
                 message: The Stellar network RPC call failed. Please retry.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
   /splits/{projectId}/history:
@@ -1553,11 +1993,12 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: VALIDATION_ERROR
-                message: Invalid query parameters.
-                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
                 details:
                   message: Check cursor and limit parameters.
+                error: validation_error
+                code: VALIDATION_ERROR
+                message: Invalid query parameters.
+                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
         "404":
           description: Resource not found
           content:
@@ -1565,7 +2006,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: NOT_FOUND
+                details: {}
+                error: not_found
+                code: NOT_FOUND
                 message: Project afrobeats_001 does not exist.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
         "500":
@@ -1575,7 +2018,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: INTERNAL_ERROR
+                details: {}
+                error: internal_error
+                code: INTERNAL_ERROR
                 message: An unexpected error occurred. Please try again later.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
         "502":
@@ -1585,7 +2030,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: BAD_GATEWAY
+                details: {}
+                error: rpc_error
+                code: RPC_ERROR
                 message: The Stellar network RPC call failed. Please retry.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
   /events:
@@ -1731,6 +2178,11 @@ paths:
                   - admin
                   - count
                   - tokens
+              example:
+                admin: GBJRKIYXAAFD3NZCWJXGUTNKYUQFZC2ANS6LRMBPJCE4IZSMJJMZPQBT
+                count: 1
+                tokens:
+                  - CDOVDY3MZDG7PHCGVP7EP2EKQ2ENV26DZW6FKLBRN42LOGIZGXZV3WX5
         "400":
           description: Validation error
           content:
@@ -1744,7 +2196,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: UNAUTHORIZED
+                details: {}
+                error: unauthorized
+                code: UNAUTHORIZED
                 message: Missing or invalid bearer token / admin API key.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
         "403":
@@ -1754,7 +2208,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: FORBIDDEN
+                details: {}
+                error: forbidden
+                code: FORBIDDEN
                 message: You do not have permission to perform this action.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
         "500":
@@ -1764,7 +2220,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: INTERNAL_ERROR
+                details: {}
+                error: internal_error
+                code: INTERNAL_ERROR
                 message: An unexpected error occurred. Please try again later.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
         "502":
@@ -1774,578 +2232,10 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: BAD_GATEWAY
+                details: {}
+                error: rpc_error
+                code: RPC_ERROR
                 message: The Stellar network RPC call failed. Please retry.
-                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
-  /splits/admin/allow-token:
-    post:
-      summary: Allow a token on the contract
-      description: Builds an unsigned transaction XDR to add a token to the allowlist.
-        Requires admin authorization.
-      tags:
-        - Admin
-      security:
-        - adminApiKey: []
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                admin:
-                  type: string
-                  minLength: 1
-                  description: admin
-                token:
-                  type: string
-                  minLength: 1
-                  description: token
-              required:
-                - admin
-                - token
-            example:
-              admin: GBJRKIYXAAFD3NZCWJXGUTNKYUQFZC2ANS6LRMBPJCE4IZSMJJMZPQBT
-              token: CDOVDY3MZDG7PHCGVP7EP2EKQ2ENV26DZW6FKLBRN42LOGIZGXZV3WX5
-      responses:
-        "200":
-          description: Unsigned transaction XDR
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/AdminUnsignedXdrResponse"
-        "400":
-          description: Validation error
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-        "401":
-          description: Authentication required
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-              example:
-                error: UNAUTHORIZED
-                message: Missing or invalid bearer token / admin API key.
-                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
-        "500":
-          description: Internal server error
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-              example:
-                error: INTERNAL_ERROR
-                message: An unexpected error occurred. Please try again later.
-                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
-        "503":
-          description: Service temporarily unavailable
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-              example:
-                error: SERVICE_UNAVAILABLE
-                message: The service is temporarily unavailable. Please try again shortly.
-                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
-  /splits/admin/disallow-token:
-    post:
-      summary: Disallow a token on the contract
-      description: Builds an unsigned transaction XDR to remove a token from the
-        allowlist. Requires admin authorization.
-      tags:
-        - Admin
-      security:
-        - adminApiKey: []
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                admin:
-                  type: string
-                  minLength: 1
-                  description: admin
-                token:
-                  type: string
-                  minLength: 1
-                  description: token
-              required:
-                - admin
-                - token
-            example:
-              admin: GBJRKIYXAAFD3NZCWJXGUTNKYUQFZC2ANS6LRMBPJCE4IZSMJJMZPQBT
-              token: CDOVDY3MZDG7PHCGVP7EP2EKQ2ENV26DZW6FKLBRN42LOGIZGXZV3WX5
-      responses:
-        "200":
-          description: Unsigned transaction XDR
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/AdminUnsignedXdrResponse"
-        "400":
-          description: Validation error
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-        "401":
-          description: Authentication required
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-              example:
-                error: UNAUTHORIZED
-                message: Missing or invalid bearer token / admin API key.
-                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
-        "500":
-          description: Internal server error
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-              example:
-                error: INTERNAL_ERROR
-                message: An unexpected error occurred. Please try again later.
-                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
-        "503":
-          description: Service temporarily unavailable
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-              example:
-                error: SERVICE_UNAVAILABLE
-                message: The service is temporarily unavailable. Please try again shortly.
-                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
-  /splits/admin/pause-distributions:
-    post:
-      summary: Pause all contract distributions
-      description: Builds an unsigned transaction XDR to pause contract-wide
-        distributions. Requires admin authorization.
-      tags:
-        - Admin
-      security:
-        - adminApiKey: []
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                admin:
-                  type: string
-                  minLength: 1
-                  description: admin
-              required:
-                - admin
-            example:
-              admin: GBJRKIYXAAFD3NZCWJXGUTNKYUQFZC2ANS6LRMBPJCE4IZSMJJMZPQBT
-      responses:
-        "200":
-          description: Unsigned transaction XDR
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/AdminUnsignedXdrResponse"
-        "400":
-          description: Validation error
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-        "401":
-          description: Authentication required
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-              example:
-                error: UNAUTHORIZED
-                message: Missing or invalid bearer token / admin API key.
-                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
-        "500":
-          description: Internal server error
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-              example:
-                error: INTERNAL_ERROR
-                message: An unexpected error occurred. Please try again later.
-                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
-        "503":
-          description: Service temporarily unavailable
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-              example:
-                error: SERVICE_UNAVAILABLE
-                message: The service is temporarily unavailable. Please try again shortly.
-                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
-  /splits/admin/unpause-distributions:
-    post:
-      summary: Unpause contract distributions
-      description: Builds an unsigned transaction XDR to unpause contract-wide
-        distributions. Requires admin authorization.
-      tags:
-        - Admin
-      security:
-        - adminApiKey: []
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                admin:
-                  type: string
-                  minLength: 1
-                  description: admin
-              required:
-                - admin
-            example:
-              admin: GBJRKIYXAAFD3NZCWJXGUTNKYUQFZC2ANS6LRMBPJCE4IZSMJJMZPQBT
-      responses:
-        "200":
-          description: Unsigned transaction XDR
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/AdminUnsignedXdrResponse"
-        "400":
-          description: Validation error
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-        "401":
-          description: Authentication required
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-              example:
-                error: UNAUTHORIZED
-                message: Missing or invalid bearer token / admin API key.
-                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
-        "500":
-          description: Internal server error
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-              example:
-                error: INTERNAL_ERROR
-                message: An unexpected error occurred. Please try again later.
-                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
-        "503":
-          description: Service temporarily unavailable
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-              example:
-                error: SERVICE_UNAVAILABLE
-                message: The service is temporarily unavailable. Please try again shortly.
-                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
-  /splits/admin/status:
-    get:
-      summary: Get contract admin and pause status
-      description: Returns the current contract admin address and pause state.
-        Protected by payments admin authorization.
-      tags:
-        - Admin
-      security:
-        - adminApiKey: []
-      responses:
-        "200":
-          description: Admin and distribution pause status
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/AdminStatusResponse"
-        "401":
-          description: Authentication required
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-              example:
-                error: UNAUTHORIZED
-                message: Missing or invalid bearer token / admin API key.
-                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
-        "500":
-          description: Internal server error
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-              example:
-                error: INTERNAL_ERROR
-                message: An unexpected error occurred. Please try again later.
-                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
-  /splits/admin/is-token-allowed:
-    get:
-      summary: Check if a token is allowlisted
-      description: Queries whether a given token address is allowed on the contract.
-        Protected by payments admin authorization.
-      tags:
-        - Admin
-      security:
-        - adminApiKey: []
-      parameters:
-        - schema:
-            type: string
-            minLength: 1
-            description: token contract address to check
-          required: true
-          description: token contract address to check
-          name: token
-          in: query
-      responses:
-        "200":
-          description: Token allowlist status
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/AdminIsTokenAllowedResponse"
-        "400":
-          description: Validation error
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-        "401":
-          description: Authentication required
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-              example:
-                error: UNAUTHORIZED
-                message: Missing or invalid bearer token / admin API key.
-                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
-        "500":
-          description: Internal server error
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-              example:
-                error: INTERNAL_ERROR
-                message: An unexpected error occurred. Please try again later.
-                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
-  /splits/admin/token-count:
-    get:
-      summary: Get allowed token count
-      description: Returns the total number of allowlisted tokens. Protected by
-        payments admin authorization.
-      tags:
-        - Admin
-      security:
-        - adminApiKey: []
-      responses:
-        "200":
-          description: Allowed token count
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/AdminTokenCountResponse"
-        "401":
-          description: Authentication required
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-              example:
-                error: UNAUTHORIZED
-                message: Missing or invalid bearer token / admin API key.
-                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
-        "500":
-          description: Internal server error
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-              example:
-                error: INTERNAL_ERROR
-                message: An unexpected error occurred. Please try again later.
-                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
-  /splits/admin/unallocated:
-    get:
-      summary: Get unallocated token balance
-      description: Returns the recoverable unallocated token balance on the contract.
-        Protected by payments admin authorization.
-      tags:
-        - Admin
-      security:
-        - adminApiKey: []
-      parameters:
-        - schema:
-            type: string
-            minLength: 1
-            description: token contract address
-          required: true
-          description: token contract address
-          name: token
-          in: query
-      responses:
-        "200":
-          description: Unallocated token balance in stroops
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/AdminUnallocatedResponse"
-        "400":
-          description: Validation error
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-        "401":
-          description: Authentication required
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-              example:
-                error: UNAUTHORIZED
-                message: Missing or invalid bearer token / admin API key.
-                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
-        "500":
-          description: Internal server error
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-              example:
-                error: INTERNAL_ERROR
-                message: An unexpected error occurred. Please try again later.
-                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
-  /splits/admin/withdraw-unallocated:
-    post:
-      summary: Withdraw unallocated contract funds
-      description: Builds an unsigned transaction XDR to recover unallocated funds.
-        Includes audit context.
-      tags:
-        - Admin
-      security:
-        - adminApiKey: []
-      requestBody:
-        content:
-          application/json:
-            schema:
-              type: object
-              properties:
-                admin:
-                  type: string
-                  minLength: 1
-                  description: admin
-                token:
-                  type: string
-                  minLength: 1
-                  description: token contract address
-                to:
-                  type: string
-                  minLength: 1
-                  description: destination address
-                amount:
-                  type: number
-                  minimum: 0
-                  exclusiveMinimum: true
-                  description: amount in stroops to recover
-              required:
-                - admin
-                - token
-                - to
-                - amount
-            example:
-              admin: GBJRKIYXAAFD3NZCWJXGUTNKYUQFZC2ANS6LRMBPJCE4IZSMJJMZPQBT
-              token: CDOVDY3MZDG7PHCGVP7EP2EKQ2ENV26DZW6FKLBRN42LOGIZGXZV3WX5
-              to: GCZTK3PNYXCVF7Z3ELVELEJZ7BVGPGPVJ3NVZNI7O6DVCHPA4JU6LXRV
-              amount: 500000
-      responses:
-        "200":
-          description: Unsigned transaction XDR with audit context
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/AdminUnsignedXdrResponse"
-        "400":
-          description: Validation error
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-        "401":
-          description: Authentication required
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-              example:
-                error: UNAUTHORIZED
-                message: Missing or invalid bearer token / admin API key.
-                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
-        "500":
-          description: Internal server error
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-              example:
-                error: INTERNAL_ERROR
-                message: An unexpected error occurred. Please try again later.
-                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
-        "503":
-          description: Service temporarily unavailable
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-              example:
-                error: SERVICE_UNAVAILABLE
-                message: The service is temporarily unavailable. Please try again shortly.
-                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
-  /splits/admin/cache-stats:
-    get:
-      summary: Get read-cache diagnostic stats
-      description: Returns in-memory read cache statistics and TTL configuration.
-      tags:
-        - Admin
-      security:
-        - adminApiKey: []
-      responses:
-        "200":
-          description: Cache statistics
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/AdminCacheStatsResponse"
-        "401":
-          description: Authentication required
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-              example:
-                error: UNAUTHORIZED
-                message: Missing or invalid bearer token / admin API key.
-                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
-        "500":
-          description: Internal server error
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ApiError"
-              example:
-                error: INTERNAL_ERROR
-                message: An unexpected error occurred. Please try again later.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
   /users/register:
     post:
@@ -2376,8 +2266,18 @@ paths:
                     - customer
                     - driver
                   default: customer
+                password:
+                  type: string
+                  minLength: 8
+                  maxLength: 72
               required:
                 - walletAddress
+              additionalProperties: false
+            example:
+              walletAddress: GBJRKIYXAAFD3NZCWJXGUTNKYUQFZC2ANS6LRMBPJCE4IZSMJJMZPQBT
+              email: creator@example.com
+              alias: AfroCreator
+              role: customer
       responses:
         "201":
           description: Registered user profile
@@ -2393,8 +2293,10 @@ paths:
                     type: string
                   email:
                     type: string
+                    nullable: true
                   alias:
                     type: string
+                    nullable: true
                   role:
                     type: string
                     enum:
@@ -2414,6 +2316,15 @@ paths:
                   - isActive
                   - createdAt
                   - updatedAt
+              example:
+                id: 11111111-1111-4111-8111-111111111111
+                walletAddress: GBJRKIYXAAFD3NZCWJXGUTNKYUQFZC2ANS6LRMBPJCE4IZSMJJMZPQBT
+                email: creator@example.com
+                alias: AfroCreator
+                role: customer
+                isActive: true
+                createdAt: 2026-04-28T12:00:00.000Z
+                updatedAt: 2026-04-28T12:00:00.000Z
         "400":
           description: Validation error
           content:
@@ -2427,7 +2338,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: CONFLICT
+                details: {}
+                error: conflict
+                code: CONFLICT
                 message: A project with ID "afrobeats_001" already exists.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
         "500":
@@ -2437,16 +2350,20 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: INTERNAL_ERROR
+                details: {}
+                error: internal_error
+                code: INTERNAL_ERROR
                 message: An unexpected error occurred. Please try again later.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
   /users/login:
     post:
-      summary: Log in by wallet address
-      description: Returns a JWT for an active registered wallet. Five failed attempts
-        within 15 minutes lock that wallet for 15 minutes. Unknown, inactive,
-        deleted, and locked wallets receive the same 401 response. The existing
-        per-IP limiter may also return 429.
+      summary: Log in by wallet address or email and password
+      description: Returns a JWT (and refresh token) for an active registered account.
+        Supports wallet-address login (with optional password if configured on
+        the account) or email + password login. Five failed attempts within 15
+        minutes lock that account for 15 minutes. Unknown, inactive, deleted,
+        and locked accounts receive the same 401 response. The per-IP limiter
+        may also return 429.
       tags:
         - Users
       requestBody:
@@ -2458,8 +2375,14 @@ paths:
                 walletAddress:
                   type: string
                   minLength: 1
-              required:
-                - walletAddress
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+                  minLength: 1
+            example:
+              walletAddress: GBJRKIYXAAFD3NZCWJXGUTNKYUQFZC2ANS6LRMBPJCE4IZSMJJMZPQBT
       responses:
         "200":
           description: Authenticated user with JWT
@@ -2475,8 +2398,10 @@ paths:
                     type: string
                   email:
                     type: string
+                    nullable: true
                   alias:
                     type: string
+                    nullable: true
                   role:
                     type: string
                     enum:
@@ -2490,6 +2415,8 @@ paths:
                   updatedAt:
                     type: string
                   token:
+                    type: string
+                  refreshToken:
                     type: string
                 required:
                   - id
@@ -2512,11 +2439,11 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
+                details: {}
                 error: unauthorized
                 code: UNAUTHORIZED
                 message: Unable to sign in. Check your details or try again later.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
-                details: {}
         "500":
           description: Internal server error
           content:
@@ -2524,7 +2451,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: INTERNAL_ERROR
+                details: {}
+                error: internal_error
+                code: INTERNAL_ERROR
                 message: An unexpected error occurred. Please try again later.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
   /users/me:
@@ -2550,8 +2479,10 @@ paths:
                     type: string
                   email:
                     type: string
+                    nullable: true
                   alias:
                     type: string
+                    nullable: true
                   role:
                     type: string
                     enum:
@@ -2578,7 +2509,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: UNAUTHORIZED
+                details: {}
+                error: unauthorized
+                code: UNAUTHORIZED
                 message: Missing or invalid bearer token / admin API key.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
         "404":
@@ -2588,7 +2521,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: NOT_FOUND
+                details: {}
+                error: not_found
+                code: NOT_FOUND
                 message: Project afrobeats_001 does not exist.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
         "500":
@@ -2598,12 +2533,16 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: INTERNAL_ERROR
+                details: {}
+                error: internal_error
+                code: INTERNAL_ERROR
                 message: An unexpected error occurred. Please try again later.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
     patch:
       summary: Update authenticated user profile
-      description: Updates email or alias for the authenticated user.
+      description: Updates alias (or no-op current email) for the authenticated user.
+        Changing to a new email address requires the confirmed email-change flow
+        (`POST /auth/email-change/request`).
       tags:
         - Users
       security:
@@ -2621,6 +2560,9 @@ paths:
                   type: string
                   minLength: 1
                   maxLength: 64
+              additionalProperties: false
+            example:
+              alias: UpdatedAlias
       responses:
         "200":
           description: Updated user profile
@@ -2636,8 +2578,10 @@ paths:
                     type: string
                   email:
                     type: string
+                    nullable: true
                   alias:
                     type: string
+                    nullable: true
                   role:
                     type: string
                     enum:
@@ -2670,7 +2614,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: UNAUTHORIZED
+                details: {}
+                error: unauthorized
+                code: UNAUTHORIZED
                 message: Missing or invalid bearer token / admin API key.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
         "404":
@@ -2680,7 +2626,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: NOT_FOUND
+                details: {}
+                error: not_found
+                code: NOT_FOUND
                 message: Project afrobeats_001 does not exist.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
         "500":
@@ -2690,7 +2638,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: INTERNAL_ERROR
+                details: {}
+                error: internal_error
+                code: INTERNAL_ERROR
                 message: An unexpected error occurred. Please try again later.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
     delete:
@@ -2725,7 +2675,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: UNAUTHORIZED
+                details: {}
+                error: unauthorized
+                code: UNAUTHORIZED
                 message: Missing or invalid bearer token / admin API key.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
         "404":
@@ -2735,7 +2687,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: NOT_FOUND
+                details: {}
+                error: not_found
+                code: NOT_FOUND
                 message: Project afrobeats_001 does not exist.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
         "500":
@@ -2745,7 +2699,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: INTERNAL_ERROR
+                details: {}
+                error: internal_error
+                code: INTERNAL_ERROR
                 message: An unexpected error occurred. Please try again later.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
   /users/{walletAddress}:
@@ -2776,8 +2732,10 @@ paths:
                     type: string
                   email:
                     type: string
+                    nullable: true
                   alias:
                     type: string
+                    nullable: true
                   role:
                     type: string
                     enum:
@@ -2810,7 +2768,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: NOT_FOUND
+                details: {}
+                error: not_found
+                code: NOT_FOUND
                 message: Project afrobeats_001 does not exist.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
         "500":
@@ -2820,7 +2780,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: INTERNAL_ERROR
+                details: {}
+                error: internal_error
+                code: INTERNAL_ERROR
                 message: An unexpected error occurred. Please try again later.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
   /transactions/export:
@@ -2960,7 +2922,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: UNAUTHORIZED
+                details: {}
+                error: unauthorized
+                code: UNAUTHORIZED
                 message: Missing or invalid bearer token / admin API key.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
         "500":
@@ -2970,19 +2934,24 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: INTERNAL_ERROR
+                details: {}
+                error: internal_error
+                code: INTERNAL_ERROR
                 message: An unexpected error occurred. Please try again later.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
   /transactions/history:
     get:
       summary: Query payout transaction history
-      description: Returns payout records with optional wallet, date, and status
-        filters. Use `cursor` with the `nextCursor` from the previous response
-        for stable keyset pagination (recommended for large result sets);
-        `offset` remains supported for backward compatibility. When both are
-        supplied, `cursor` takes precedence. `limit` is capped at 100.
+      description: Returns payout records scoped to the authenticated wallet with
+        optional date and status filters. Use `cursor` with the `nextCursor`
+        from the previous response for stable keyset pagination (recommended for
+        large result sets); `offset` remains supported for backward
+        compatibility. When both are supplied, `cursor` takes precedence.
+        `limit` is capped at 100.
       tags:
         - Transactions
+      security:
+        - bearerAuth: []
       parameters:
         - schema:
             type: string
@@ -3103,6 +3072,18 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+              example:
+                details: {}
+                error: unauthorized
+                code: UNAUTHORIZED
+                message: Missing or invalid bearer token / admin API key.
+                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
         "500":
           description: Internal server error
           content:
@@ -3110,19 +3091,22 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: INTERNAL_ERROR
+                details: {}
+                error: internal_error
+                code: INTERNAL_ERROR
                 message: An unexpected error occurred. Please try again later.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
   /transactions/{txHash}:
     get:
       summary: Get transaction by hash
-      description: Returns a single payout record matching the Stellar transaction hash.
+      description: Returns a single payout record matching the 64-character hex
+        Stellar transaction hash.
       tags:
         - Transactions
       parameters:
         - schema:
             type: string
-            minLength: 1
+            pattern: ^[a-fA-F0-9]{64}$
           required: true
           name: txHash
           in: path
@@ -3176,7 +3160,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: NOT_FOUND
+                details: {}
+                error: not_found
+                code: NOT_FOUND
                 message: Project afrobeats_001 does not exist.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
         "500":
@@ -3186,7 +3172,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: INTERNAL_ERROR
+                details: {}
+                error: internal_error
+                code: INTERNAL_ERROR
                 message: An unexpected error occurred. Please try again later.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
   /transactions/receipt/{txHash}:
@@ -3219,6 +3207,7 @@ paths:
                     type: string
                   date:
                     type: string
+                    nullable: true
                     format: date-time
                   network:
                     type: string
@@ -3254,7 +3243,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: NOT_FOUND
+                details: {}
+                error: not_found
+                code: NOT_FOUND
                 message: Project afrobeats_001 does not exist.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
         "500":
@@ -3264,7 +3255,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: INTERNAL_ERROR
+                details: {}
+                error: internal_error
+                code: INTERNAL_ERROR
                 message: An unexpected error occurred. Please try again later.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
   /transactions/recipient/{walletAddress}:
@@ -3382,7 +3375,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: INTERNAL_ERROR
+                details: {}
+                error: internal_error
+                code: INTERNAL_ERROR
                 message: An unexpected error occurred. Please try again later.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
   /health:
@@ -3425,6 +3420,57 @@ paths:
                       - ok
                 required:
                   - status
+  /health/startup:
+    get:
+      summary: Startup check (Kubernetes compatible)
+      description: Returns 200 once initial database and background listener startup
+        has completed, or 503 while still starting.
+      tags:
+        - Health
+      responses:
+        "200":
+          description: Startup has completed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum:
+                      - started
+                required:
+                  - status
+        "503":
+          description: Service is still starting
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status:
+                    type: string
+                    enum:
+                      - starting
+                  error:
+                    type: string
+                  code:
+                    type: string
+                  message:
+                    type: string
+                  requestId:
+                    type: string
+                  details:
+                    type: object
+                    additionalProperties:
+                      nullable: true
+                required:
+                  - status
+                  - error
+                  - code
+                  - message
+                  - requestId
+                  - details
   /health/ready:
     get:
       summary: Readiness check (Kubernetes compatible)
@@ -3467,6 +3513,631 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/MainnetReadinessResponse"
+  /splits/admin/status:
+    get:
+      summary: Get contract admin and pause status
+      description: Returns the current contract admin address and pause state.
+        Protected by payments admin authorization.
+      tags:
+        - Admin
+      security:
+        - adminApiKey: []
+      responses:
+        "200":
+          description: Admin and distribution pause status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminStatusResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+              example:
+                details: {}
+                error: unauthorized
+                code: UNAUTHORIZED
+                message: Missing or invalid bearer token / admin API key.
+                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+              example:
+                details: {}
+                error: internal_error
+                code: INTERNAL_ERROR
+                message: An unexpected error occurred. Please try again later.
+                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
+  /splits/admin/is-token-allowed:
+    get:
+      summary: Check if a token is allowlisted
+      description: Queries whether a given token address is allowed on the contract.
+        Protected by payments admin authorization.
+      tags:
+        - Admin
+      security:
+        - adminApiKey: []
+      parameters:
+        - schema:
+            type: string
+            minLength: 1
+            description: token contract address to check
+          required: true
+          description: token contract address to check
+          name: token
+          in: query
+      responses:
+        "200":
+          description: Token allowlist status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminIsTokenAllowedResponse"
+        "400":
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+              example:
+                details: {}
+                error: unauthorized
+                code: UNAUTHORIZED
+                message: Missing or invalid bearer token / admin API key.
+                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+              example:
+                details: {}
+                error: internal_error
+                code: INTERNAL_ERROR
+                message: An unexpected error occurred. Please try again later.
+                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
+  /splits/admin/token-count:
+    get:
+      summary: Get allowed token count
+      description: Returns the total number of allowlisted tokens. Protected by
+        payments admin authorization.
+      tags:
+        - Admin
+      security:
+        - adminApiKey: []
+      responses:
+        "200":
+          description: Allowed token count
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminTokenCountResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+              example:
+                details: {}
+                error: unauthorized
+                code: UNAUTHORIZED
+                message: Missing or invalid bearer token / admin API key.
+                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+              example:
+                details: {}
+                error: internal_error
+                code: INTERNAL_ERROR
+                message: An unexpected error occurred. Please try again later.
+                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
+  /splits/admin/unallocated:
+    get:
+      summary: Get unallocated token balance
+      description: Returns the recoverable unallocated token balance on the contract.
+        Protected by payments admin authorization.
+      tags:
+        - Admin
+      security:
+        - adminApiKey: []
+      parameters:
+        - schema:
+            type: string
+            minLength: 1
+            description: token contract address
+          required: true
+          description: token contract address
+          name: token
+          in: query
+      responses:
+        "200":
+          description: Unallocated token balance in stroops
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminUnallocatedResponse"
+        "400":
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+              example:
+                details: {}
+                error: unauthorized
+                code: UNAUTHORIZED
+                message: Missing or invalid bearer token / admin API key.
+                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+              example:
+                details: {}
+                error: internal_error
+                code: INTERNAL_ERROR
+                message: An unexpected error occurred. Please try again later.
+                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
+  /splits/admin/cache-stats:
+    get:
+      summary: Get read-cache diagnostic stats
+      description: Returns in-memory read cache statistics and TTL configuration.
+      tags:
+        - Admin
+      security:
+        - adminApiKey: []
+      responses:
+        "200":
+          description: Cache statistics
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminCacheStatsResponse"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+              example:
+                details: {}
+                error: unauthorized
+                code: UNAUTHORIZED
+                message: Missing or invalid bearer token / admin API key.
+                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+              example:
+                details: {}
+                error: internal_error
+                code: INTERNAL_ERROR
+                message: An unexpected error occurred. Please try again later.
+                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
+  /splits/admin/allow-token:
+    post:
+      summary: Allow a token on the contract
+      description: Builds an unsigned transaction XDR to add a token to the allowlist.
+        Requires admin authorization.
+      tags:
+        - Admin
+      security:
+        - adminApiKey: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                admin:
+                  type: string
+                  minLength: 1
+                  description: admin
+                token:
+                  type: string
+                  minLength: 1
+                  description: token
+              required:
+                - admin
+                - token
+              additionalProperties: false
+            example:
+              admin: GBJRKIYXAAFD3NZCWJXGUTNKYUQFZC2ANS6LRMBPJCE4IZSMJJMZPQBT
+              token: CDOVDY3MZDG7PHCGVP7EP2EKQ2ENV26DZW6FKLBRN42LOGIZGXZV3WX5
+      responses:
+        "200":
+          description: Unsigned transaction XDR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminUnsignedXdrResponse"
+        "400":
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+              example:
+                details: {}
+                error: unauthorized
+                code: UNAUTHORIZED
+                message: Missing or invalid bearer token / admin API key.
+                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+              example:
+                details: {}
+                error: internal_error
+                code: INTERNAL_ERROR
+                message: An unexpected error occurred. Please try again later.
+                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
+        "503":
+          description: Service temporarily unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+              example:
+                details: {}
+                error: service_unavailable
+                code: SERVICE_UNAVAILABLE
+                message: The service is temporarily unavailable. Please try again shortly.
+                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
+  /splits/admin/disallow-token:
+    post:
+      summary: Disallow a token on the contract
+      description: Builds an unsigned transaction XDR to remove a token from the
+        allowlist. Requires admin authorization.
+      tags:
+        - Admin
+      security:
+        - adminApiKey: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                admin:
+                  type: string
+                  minLength: 1
+                  description: admin
+                token:
+                  type: string
+                  minLength: 1
+                  description: token
+              required:
+                - admin
+                - token
+              additionalProperties: false
+            example:
+              admin: GBJRKIYXAAFD3NZCWJXGUTNKYUQFZC2ANS6LRMBPJCE4IZSMJJMZPQBT
+              token: CDOVDY3MZDG7PHCGVP7EP2EKQ2ENV26DZW6FKLBRN42LOGIZGXZV3WX5
+      responses:
+        "200":
+          description: Unsigned transaction XDR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminUnsignedXdrResponse"
+        "400":
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+              example:
+                details: {}
+                error: unauthorized
+                code: UNAUTHORIZED
+                message: Missing or invalid bearer token / admin API key.
+                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+              example:
+                details: {}
+                error: internal_error
+                code: INTERNAL_ERROR
+                message: An unexpected error occurred. Please try again later.
+                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
+        "503":
+          description: Service temporarily unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+              example:
+                details: {}
+                error: service_unavailable
+                code: SERVICE_UNAVAILABLE
+                message: The service is temporarily unavailable. Please try again shortly.
+                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
+  /splits/admin/pause-distributions:
+    post:
+      summary: Pause all contract distributions
+      description: Builds an unsigned transaction XDR to pause contract-wide
+        distributions. Requires admin authorization.
+      tags:
+        - Admin
+      security:
+        - adminApiKey: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                admin:
+                  type: string
+                  minLength: 1
+                  description: admin
+              required:
+                - admin
+              additionalProperties: false
+            example:
+              admin: GBJRKIYXAAFD3NZCWJXGUTNKYUQFZC2ANS6LRMBPJCE4IZSMJJMZPQBT
+      responses:
+        "200":
+          description: Unsigned transaction XDR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminUnsignedXdrResponse"
+        "400":
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+              example:
+                details: {}
+                error: unauthorized
+                code: UNAUTHORIZED
+                message: Missing or invalid bearer token / admin API key.
+                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+              example:
+                details: {}
+                error: internal_error
+                code: INTERNAL_ERROR
+                message: An unexpected error occurred. Please try again later.
+                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
+        "503":
+          description: Service temporarily unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+              example:
+                details: {}
+                error: service_unavailable
+                code: SERVICE_UNAVAILABLE
+                message: The service is temporarily unavailable. Please try again shortly.
+                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
+  /splits/admin/unpause-distributions:
+    post:
+      summary: Unpause contract distributions
+      description: Builds an unsigned transaction XDR to unpause contract-wide
+        distributions. Requires admin authorization.
+      tags:
+        - Admin
+      security:
+        - adminApiKey: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                admin:
+                  type: string
+                  minLength: 1
+                  description: admin
+              required:
+                - admin
+              additionalProperties: false
+            example:
+              admin: GBJRKIYXAAFD3NZCWJXGUTNKYUQFZC2ANS6LRMBPJCE4IZSMJJMZPQBT
+      responses:
+        "200":
+          description: Unsigned transaction XDR
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminUnsignedXdrResponse"
+        "400":
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+              example:
+                details: {}
+                error: unauthorized
+                code: UNAUTHORIZED
+                message: Missing or invalid bearer token / admin API key.
+                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+              example:
+                details: {}
+                error: internal_error
+                code: INTERNAL_ERROR
+                message: An unexpected error occurred. Please try again later.
+                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
+        "503":
+          description: Service temporarily unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+              example:
+                details: {}
+                error: service_unavailable
+                code: SERVICE_UNAVAILABLE
+                message: The service is temporarily unavailable. Please try again shortly.
+                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
+  /splits/admin/withdraw-unallocated:
+    post:
+      summary: Withdraw unallocated contract funds
+      description: Builds an unsigned transaction XDR to recover unallocated funds.
+        Includes audit context.
+      tags:
+        - Admin
+      security:
+        - adminApiKey: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                admin:
+                  type: string
+                  minLength: 1
+                  description: admin
+                token:
+                  type: string
+                  minLength: 1
+                  description: token contract address
+                to:
+                  type: string
+                  minLength: 1
+                  description: destination address
+                amount:
+                  type: number
+                  minimum: 0
+                  exclusiveMinimum: true
+                  description: amount in stroops to recover
+              required:
+                - admin
+                - token
+                - to
+                - amount
+              additionalProperties: false
+            example:
+              admin: GBJRKIYXAAFD3NZCWJXGUTNKYUQFZC2ANS6LRMBPJCE4IZSMJJMZPQBT
+              token: CDOVDY3MZDG7PHCGVP7EP2EKQ2ENV26DZW6FKLBRN42LOGIZGXZV3WX5
+              to: GCZTK3PNYXCVF7Z3ELVELEJZ7BVGPGPVJ3NVZNI7O6DVCHPA4JU6LXRV
+              amount: 500000
+      responses:
+        "200":
+          description: Unsigned transaction XDR with audit context
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminUnsignedXdrResponse"
+        "400":
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+        "401":
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+              example:
+                details: {}
+                error: unauthorized
+                code: UNAUTHORIZED
+                message: Missing or invalid bearer token / admin API key.
+                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
+        "500":
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+              example:
+                details: {}
+                error: internal_error
+                code: INTERNAL_ERROR
+                message: An unexpected error occurred. Please try again later.
+                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
+        "503":
+          description: Service temporarily unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
+              example:
+                details: {}
+                error: service_unavailable
+                code: SERVICE_UNAVAILABLE
+                message: The service is temporarily unavailable. Please try again shortly.
+                requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
   /ops/status:
     get:
       summary: Get operational service health and lag
@@ -3488,13 +4159,16 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: INTERNAL_ERROR
+                details: {}
+                error: internal_error
+                code: INTERNAL_ERROR
                 message: An unexpected error occurred. Please try again later.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
   /ops/backfill:
     post:
       summary: Trigger event history backfill
-      description: Backfills missed ledger events starting from a given ledger sequence.
+      description: Backfills missed ledger events starting from a given positive
+        ledger sequence.
       tags:
         - Operations
       requestBody:
@@ -3505,7 +4179,13 @@ paths:
               properties:
                 fromLedger:
                   type: integer
-                  description: Starting ledger sequence number
+                  minimum: 0
+                  exclusiveMinimum: true
+                  description: First ledger to replay events from (the last known good ledger)
+              required:
+                - fromLedger
+            example:
+              fromLedger: 1000
       responses:
         "200":
           description: Backfill outcome
@@ -3513,6 +4193,12 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/OpsBackfillResponse"
+        "400":
+          description: Validation error
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiError"
         "500":
           description: Internal server error
           content:
@@ -3520,7 +4206,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ApiError"
               example:
-                error: INTERNAL_ERROR
+                details: {}
+                error: internal_error
+                code: INTERNAL_ERROR
                 message: An unexpected error occurred. Please try again later.
                 requestId: b6f1a2d4-8c3e-4a1b-9f2e-6d5c7a8b9c0d
   /:

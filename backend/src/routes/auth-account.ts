@@ -1,3 +1,4 @@
+import { sendErrorResponse } from "../lib/api-error.js";
 import { Router, type NextFunction, type Request, type Response } from "express";
 import { z } from "zod";
 import { IsNull } from "typeorm";
@@ -15,14 +16,14 @@ import { revokeSessionForWallet } from "../services/session-revocation.js";
 import { hashEmailForLog, logAuthEvent } from "../services/auth-events.js";
 import { recordAuthAudit } from "../services/auth-audit.js";
 import { logger } from "../services/logger.js";
-import { rotateRefreshToken, revokeRefreshTokens } from "../services/jwt.js";
+import { rotateRefreshToken, revokeRefreshTokens, verifyRefreshToken } from "../services/jwt.js";
 import { getSessionVersion } from "../services/session-revocation.js";
 
 export const authAccountRouter = Router();
 
 const refreshTokenSchema = z.object({
   refreshToken: z.string().min(1),
-});
+}).strict();
 
 /**
  * Exchanges a valid refresh token for a new access/refresh pair.
@@ -32,9 +33,9 @@ const refreshTokenSchema = z.object({
 authAccountRouter.post("/refresh", async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { refreshToken } = refreshTokenSchema.parse(req.body);
-    const rotated = rotateRefreshToken(refreshToken);
-    if (!rotated) {
-      return res.status(401).json({
+    const verified = verifyRefreshToken(refreshToken);
+    if (!verified) {
+      return sendErrorResponse(res, 401, {
         error: "invalid_refresh_token",
         code: "INVALID_REFRESH_TOKEN",
         message: "Refresh token is invalid, expired, or already used.",
@@ -43,13 +44,24 @@ authAccountRouter.post("/refresh", async (req: Request, res: Response, next: Nex
       });
     }
 
-    const currentVersion = await getSessionVersion(rotated.walletAddress);
-    if (currentVersion !== null && currentVersion !== rotated.sessionVersion) {
-      revokeRefreshTokens(rotated.walletAddress);
-      return res.status(401).json({
+    const tokenVersion = typeof verified.sv === "number" ? verified.sv : 0;
+    const currentVersion = await getSessionVersion(verified.walletAddress);
+    if (currentVersion !== null && currentVersion !== tokenVersion) {
+      return sendErrorResponse(res, 401, {
         error: "session_revoked",
         code: "SESSION_REVOKED",
         message: "Session has been revoked. Please log in again.",
+        requestId: res.locals.requestId,
+        details: {},
+      });
+    }
+
+    const rotated = rotateRefreshToken(refreshToken);
+    if (!rotated) {
+      return sendErrorResponse(res, 401, {
+        error: "invalid_refresh_token",
+        code: "INVALID_REFRESH_TOKEN",
+        message: "Refresh token is invalid, expired, or already used.",
         requestId: res.locals.requestId,
         details: {},
       });
@@ -69,11 +81,11 @@ authAccountRouter.post("/refresh", async (req: Request, res: Response, next: Nex
 
 const emailChangeRequestSchema = z.object({
   newEmail: z.string().trim().email("Invalid email format").max(128),
-});
+}).strict();
 
 const emailChangeConfirmSchema = z.object({
   token: z.string().min(1),
-});
+}).strict();
 
 function normalizeEmail(email: string | null | undefined): string {
   return (email ?? "").trim().toLowerCase();
@@ -102,7 +114,7 @@ authAccountRouter.post(
     try {
       const { walletAddress, sessionVersion } = req.user!;
       const revoked = await revokeSessionForWallet(walletAddress, sessionVersion ?? 0);
-      revokeRefreshTokens(walletAddress);
+      revokeRefreshTokens(walletAddress, sessionVersion ?? 0);
 
       logAuthEvent(res, "logout", "success", { sessionsRevoked: revoked > 0 });
       return res.status(200).json({
@@ -151,7 +163,7 @@ authAccountRouter.post(
           userId: user.id,
           reason: "email_unchanged",
         });
-        return res.status(400).json({
+        return sendErrorResponse(res, 400, {
           error: "email_unchanged",
           code: "EMAIL_UNCHANGED",
           message: "That is already the email address on this account.",
@@ -226,9 +238,7 @@ authAccountRouter.post(
         logAuthEvent(res, "email_change_confirmed", "failure", {
           reason: "invalid_or_expired_token",
         });
-        return res
-          .status(400)
-          .json({ error: "invalid_or_expired_token", requestId: res.locals.requestId });
+        return sendErrorResponse(res, 400, { error: "invalid_or_expired_token", requestId: res.locals.requestId });
       };
       if (!payload || !payload.uid || payload.prev === undefined || payload.sv === undefined) {
         return invalid();

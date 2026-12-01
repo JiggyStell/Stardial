@@ -1,3 +1,4 @@
+import { sendErrorResponse } from "../lib/api-error.js";
 import { Router, Request, Response, NextFunction } from "express";
 import { z } from "zod";
 import { IsNull } from "typeorm";
@@ -5,6 +6,7 @@ import { getDataSource, withTransaction } from "../services/database.js";
 import { User } from "../entities/User.js";
 import {
   userRegistrationSchema,
+  userUpdateSchema,
   stellarAddressSchema,
 } from "../schemas/user.schemas.js";
 import { AppError, ErrorCode, ErrorType } from "../lib/errors.js";
@@ -14,6 +16,8 @@ import { authJwtMiddleware } from "../middleware/auth-jwt.js";
 import { logAuthEvent } from "../services/auth-events.js";
 import { loginAttemptStore } from "../services/login-attempts.js";
 import { hashPassword, verifyPassword } from "../services/password.js";
+import { validateRequest } from "../middleware/validate.js";
+import { noQuerySchema, walletAddressParamsSchema } from "../schemas/api-input.schemas.js";
 
 export const usersRouter = Router();
 
@@ -60,7 +64,7 @@ usersRouter.post("/register", async (req: Request, res: Response, next: NextFunc
     });
 
     if (walletExists) {
-      return res.status(409).json({
+      return sendErrorResponse(res, 409, {
         error: "conflict",
         message: "Wallet address already registered.",
       });
@@ -108,15 +112,19 @@ usersRouter.post("/login", async (req: Request, res: Response, next: NextFunctio
   try {
     const loginSchema = z.union([
       // Wallet-address login (existing flow — unchanged)
-      z.object({
-        walletAddress: stellarAddressSchema,
-        password: z.string().optional(),
-      }),
+      z
+        .object({
+          walletAddress: stellarAddressSchema,
+          password: z.string().optional(),
+        })
+        .strict(),
       // Email + password login
-      z.object({
-        email: z.string().email("Invalid email format"),
-        password: z.string().min(1, "Password is required"),
-      }),
+      z
+        .object({
+          email: z.string().email("Invalid email format"),
+          password: z.string().min(1, "Password is required"),
+        })
+        .strict(),
     ]);
 
     const body = loginSchema.parse(req.body);
@@ -163,7 +171,7 @@ usersRouter.post("/login", async (req: Request, res: Response, next: NextFunctio
         "Unable to sign in. Check your details or try again later.",
       );
     }
-    const { user, token } = authenticated;
+    const { user } = authenticated;
     const sessionVersion = user.sessionVersion ?? 0;
     let refreshToken: string | undefined;
     try {
@@ -182,16 +190,9 @@ usersRouter.post("/login", async (req: Request, res: Response, next: NextFunctio
     });
     logAuthEvent(res, "login", "success", { userId: user.id });
 
+    // One serialized profile, one token: the previous payload listed every
+    // profile field twice around a spread and used two different token values.
     return res.status(200).json({
-      id: user.id,
-      walletAddress: user.walletAddress,
-      email: user.email,
-      alias: user.alias,
-      role: user.role,
-      isActive: user.isActive,
-      createdAt: user.createdAt.toISOString(),
-      updatedAt: user.updatedAt.toISOString(),
-      token,
       ...serializeUser(user),
       token: signToken(user.walletAddress, sessionVersion),
       ...(refreshToken ? { refreshToken } : {}),
@@ -232,12 +233,10 @@ usersRouter.get("/me", authJwtMiddleware, async (req: Request, res: Response, ne
 usersRouter.patch("/me", authJwtMiddleware, async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { walletAddress } = (req as Request & { user: { walletAddress: string } }).user;
-    const updateSchema = z.object({
-      email: z.string().email("Invalid email format").optional(),
-      alias: z.string().min(1, "Alias is required").max(64, "Alias must be at most 64 characters").optional()
-    });
 
-    const updates = updateSchema.parse(req.body);
+    // Shared contract: unknown fields are rejected and an empty body is not a
+    // valid update (it would otherwise return 200 having changed nothing).
+    const updates = userUpdateSchema.parse(req.body);
     const savedUser = await withTransaction(async (queryRunner) => {
       const userRepository = queryRunner.manager.getRepository(User);
       const user = await userRepository.findOne({ where: { walletAddress, deletedAt: IsNull() } });
@@ -318,27 +317,32 @@ usersRouter.delete("/me", authJwtMiddleware, async (req: Request, res: Response,
  * description: Looks up a public user profile by Stellar wallet address.
  * tags: [Users]
  */
-usersRouter.get("/:walletAddress", async (req: Request, res: Response, next: NextFunction) => {
-  try {
-    const { walletAddress } = req.params;
+usersRouter.get(
+  "/:walletAddress",
+  validateRequest({ params: walletAddressParamsSchema, query: noQuerySchema }),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      // Validated (StrKey-checked) address from the shared middleware.
+      const walletAddress = req.params.walletAddress as string;
 
-    const dataSource = getDataSource();
-    const userRepository = dataSource.getRepository(User);
+      const dataSource = getDataSource();
+      const userRepository = dataSource.getRepository(User);
 
-    const user = await userRepository.findOne({
-      where: { walletAddress: userRegistrationSchema.shape.walletAddress.parse(walletAddress), deletedAt: IsNull() }
-    });
+      const user = await userRepository.findOne({
+        where: { walletAddress, deletedAt: IsNull() }
+      });
 
-    if (!user) {
-      throw new AppError(
-        ErrorType.RPC,
-        ErrorCode.NOT_FOUND,
-        `User with wallet address ${walletAddress} not found.`
-      );
+      if (!user) {
+        throw new AppError(
+          ErrorType.RPC,
+          ErrorCode.NOT_FOUND,
+          `User with wallet address ${walletAddress} not found.`
+        );
+      }
+
+      return res.status(200).json(serializeUser(user));
+    } catch (error) {
+      return next(error);
     }
-
-    return res.status(200).json(serializeUser(user));
-  } catch (error) {
-    return next(error);
   }
-});
+);

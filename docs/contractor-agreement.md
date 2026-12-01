@@ -1,11 +1,9 @@
 # Stardial Contractor Agreement Terms
 
 This document defines the baseline terms Stardial expects in contractor agreements.
-It covers quality standards, acceptance and sign-off, security obligations,
-subcontractor management, and confidentiality duration. Individual contracts may
-add stricter terms, but should not weaken the ones below.
-subcontractor management, and ongoing service levels. Individual contracts may add
-stricter terms, but should not weaken the ones below.
+It covers quality standards, acceptance and sign-off, payment, security obligations,
+subcontractor management, confidentiality duration, and ongoing service levels.
+Individual contracts may add stricter terms, but should not weaken the ones below.
 
 ## 1. Quality Standards
 
@@ -65,18 +63,29 @@ Stardial may audit access and repository activity related to the engagement.
 
 ## 4. Subcontractors
 
+Before engaging any subcontractor, the contractor must submit a written approval
+request to Stardial identifying the subcontractor, the scope of work, and any
+access to Stardial systems or confidential information the subcontractor will
+require. Stardial has **5 business days** to approve or reject the request in
+writing; silence past that window does not constitute approval. The contractor
+must not start any subcontractor on work until written approval is received.
+
+Once approved:
+
 - The contractor remains fully responsible to Stardial for all work performed
   by a subcontractor.
-- Subcontractors must be disclosed in writing before they start work, and must
-  accept the security and confidentiality terms in this document (flow-down
-  obligations).
+- Subcontractors must accept, in writing, all security and confidentiality
+  obligations in this document before starting work (flow-down obligations). The
+  contractor must supply Stardial with a copy of each executed flow-down
+  agreement on request.
 - The contractor must oversee subcontractor output, review it before submission,
   and ensure it meets the quality standards in section 1.
 - If a subcontractor fails to deliver or introduces a defect, the contractor
   must provide a remediation plan within **5 business days** and fix the issue
   at no additional cost to Stardial.
-- Stardial may object to a subcontractor for security or conflict-of-interest
-  reasons, and the contractor must replace them.
+- Stardial may withdraw approval for a subcontractor at any time for security,
+  conflict-of-interest, or performance reasons, and the contractor must
+  transition that work away within a reasonable period agreed in writing.
 
 ## 5. Confidentiality Duration
 
@@ -224,6 +233,173 @@ incident updates, and service-credit accrual continue throughout the cure period
 Service credits do not replace those breach rights or the existing liability
 limits. Disputes about measurements or credits follow the dispute process linked
 below; undisputed credits and service obligations remain due.
+
+## 6. Fees, Invoicing, and Payment
+
+The parties must sign a statement of work before work starts. It must state the
+payment currency and either:
+
+- for fixed-price work, the total fee and each milestone's amount, deliverables,
+  acceptance criteria, and invoice trigger; milestone amounts must add up to the
+  total fee; or
+- for time-and-materials work, each hourly or daily rate, the billing increment,
+  the applicable not-to-exceed budget, and who approves time records.
+
+The statement of work must also list any recurring service fee, billing cycle,
+and any approved reimbursable expenses. Rates and budgets include all costs other
+than taxes explicitly chargeable under section 2 of
+[`Contractor Terms: Scope, Compliance, Disputes, and Exit`](./contractor-terms-commercial-and-legal.md).
+No work or expense outside the signed statement of work is payable without a
+written change order approved by both parties.
+
+- Fixed-price milestone work may be invoiced when that milestone is accepted
+  under section 2. Time-and-materials work and recurring services are invoiced
+  monthly in arrears, within **5 business days** after month-end, with an
+  itemised statement of work completed and approved time records where
+  applicable.
+- A correct, undisputed invoice is due **30 calendar days** after Stardial
+  receives it. An invoice must identify the engagement and billing period,
+  describe the work or milestone, show the agreed rates and amounts, state any
+  applicable tax separately, and include the contractor's payment details and
+  required tax invoice.
+- Stardial must notify the contractor in writing of any disputed amount within
+  **10 business days** of receipt, explaining the reason. The parties will work
+  promptly to resolve it. Stardial pays the undisputed portion by the original
+  due date; a corrected invoice for an agreed adjustment is due **30 calendar
+  days** after receipt.
+- Interest accrues only on an overdue, undisputed amount, from the day after its
+  due date, at **1% per month simple interest** or the maximum rate permitted by
+  law, whichever is lower. The contractor may suspend work for an overdue,
+  undisputed amount only after giving **5 business days' written notice** and an
+  opportunity to pay; deadlines extend by the duration of a suspension caused by
+  non-payment.
+- Stardial pays in the statement-of-work currency, subject only to withholding
+  required by law. Any withholding and tax documentation are handled as stated
+  in section 2 of
+  [`Contractor Terms: Scope, Compliance, Disputes, and Exit`](./contractor-terms-commercial-and-legal.md).
+
+## 7. Renewal and Extension
+
+### 7.1 Initial term
+
+Each engagement runs for the period stated in the statement of work (the
+"initial term"). If the statement of work does not state a term, the engagement
+continues until all deliverables have been accepted and any post-acceptance
+support period has elapsed.
+
+### 7.2 Renewal
+
+An engagement does not renew automatically. If both parties wish to continue
+after the initial term they must agree a new or amended statement of work in
+writing before the initial term ends. The new statement of work must set a fresh
+start date, deliverables, budget, and term.
+
+### 7.3 Notice period for renewal discussions
+
+Either party that wishes to renew should give written notice of its intent at
+least **20 business days** before the initial term ends, to allow time for
+negotiation. Missing this window does not create an obligation to renew — it
+only means less time for negotiation.
+
+### 7.4 Extension
+
+Either party may request an extension of the initial term in writing at least
+**10 business days** before the term ends. An extension must state:
+
+- The new end date.
+- Any change to deliverables, milestones, or budget.
+- Whether rates or fees carry over from the original statement of work.
+
+An extension is effective only when both parties confirm it in writing. A
+contractor who continues work after the initial term without a signed extension
+does so at their own risk; Stardial is not obliged to pay for work performed
+outside the agreed term unless it approves an extension in writing.
+
+### 7.5 Price adjustments on renewal
+
+Unless the new statement of work states otherwise, rates from the previous
+engagement carry over into the renewal. Either party may propose revised rates
+at least **20 business days** before the renewal start date. If the parties do
+not agree revised rates before the renewal start date, the previous rates apply
+until the parties agree otherwise or either party terminates under section 8 of
+[`contractor-terms-commercial-and-legal.md`](./contractor-terms-commercial-and-legal.md#4-exit-and-transition).
+
+## 8. Confidentiality
+
+### 8.1 Definition of confidential information
+
+"Confidential information" means any non-public information that one party
+(the "disclosing party") discloses to the other (the "receiving party") in
+connection with the engagement, whether in writing, orally, electronically, or
+by inspection, and that:
+
+- is marked or identified as confidential at the time of disclosure; or
+- a reasonable person in the receiving party's position would understand to be
+  confidential given the nature of the information and the circumstances of
+  disclosure.
+
+Confidential information includes, without limitation: business plans, pricing,
+financial data, unreleased product features, source code, security
+configurations, personal data, customer information, and the terms of any
+statement of work.
+
+### 8.2 Exclusions
+
+Information is not confidential to the extent it:
+
+1. is or becomes publicly available without the receiving party's breach;
+2. was already known to the receiving party before disclosure without an
+   obligation of confidence;
+3. is independently developed by the receiving party without use of or reference
+   to the disclosing party's confidential information; or
+4. is received from a third party who had the right to disclose it without
+   restriction.
+
+### 8.3 Permitted use
+
+The receiving party may use confidential information only to perform its
+obligations or exercise its rights under the engagement. It must not use
+confidential information for any other purpose, including developing competing
+products or services, without the disclosing party's prior written consent.
+
+### 8.4 Handling and protection
+
+The receiving party must:
+
+- Keep confidential information at least as secure as its own confidential
+  information of similar sensitivity, and in any event apply reasonable security
+  measures.
+- Disclose confidential information only to its own personnel and approved
+  subcontractors who need it to perform the engagement and who are bound by
+  confidentiality obligations at least as strict as those in this section.
+- Not copy, extract, or summarise confidential information beyond what is
+  reasonably necessary for the engagement.
+- Notify the disclosing party promptly (and in any event within **48 hours**) on
+  becoming aware of any unauthorised access to or disclosure of confidential
+  information.
+
+### 8.5 Duration
+
+Confidential information remains protected for the period stated in section 5
+(Confidentiality Duration) of this document, which runs from the date of each
+disclosure and survives termination or expiry of the engagement.
+
+### 8.6 Return and destruction
+
+On request or within **10 business days** of the engagement ending, the
+receiving party must return or securely destroy all confidential information and
+any copies, except for one archival copy retained solely to meet legal or audit
+obligations. The receiving party must certify compliance in writing on request.
+
+### 8.7 Compelled disclosure
+
+If the receiving party is required by law, regulation, or court order to
+disclose confidential information, it must, to the extent permitted by law:
+
+1. Give the disclosing party prompt written notice before disclosure.
+2. Cooperate with the disclosing party in seeking a protective order or other
+   appropriate relief.
+3. Disclose only the minimum amount of information required.
 
 ## Questions
 

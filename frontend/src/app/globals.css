@@ -1,5 +1,6 @@
 @import "tailwindcss";
 @import "../styles/tokens.css";
+@import "../styles/interactive-card.css";
 
 /* Legacy aliases for backwards compatibility - prefer var(--brand-*) */
 :root {
@@ -47,6 +48,35 @@ body {
   outline: none;
 }
 
+/*
+ * Browser autofill overrides.
+ * Chromium/WebKit paint autofilled inputs with a light yellow/blue background
+ * and their own text color, which breaks the dark glass design. We suppress the
+ * autofill background by inset box-shadow (the standard workaround) and keep
+ * the text color readable against the dark surface.
+ */
+input:-webkit-autofill,
+input:-webkit-autofill:hover,
+input:-webkit-autofill:focus,
+input:-webkit-autofill:active,
+textarea:-webkit-autofill,
+select:-webkit-autofill {
+  -webkit-text-fill-color: var(--ink);
+  caret-color: var(--ink);
+  -webkit-box-shadow: 0 0 0 1000px var(--brand-surface) inset;
+  box-shadow: 0 0 0 1000px var(--brand-surface) inset;
+  transition: background-color 9999s ease-out 0s;
+  color-scheme: dark;
+}
+
+/* Keep autofilled glass-input fields visually consistent with the focus state. */
+.glass-input:-webkit-autofill,
+.glass-input:-webkit-autofill:focus {
+  border-color: var(--green-bright);
+  -webkit-box-shadow: 0 0 0 1000px rgba(255, 255, 255, 0.03) inset;
+  box-shadow: 0 0 0 1000px rgba(255, 255, 255, 0.03) inset;
+}
+
 .custom-scrollbar {
   scrollbar-width: thin;
   scrollbar-color: rgba(52, 211, 153, 0.55) rgba(255, 255, 255, 0.06);
@@ -91,6 +121,43 @@ body {
 a {
   color: inherit;
   text-decoration: none;
+}
+
+/* -------------------------------------------------------------------------
+ * Issue #56 — Long URLs break layout in article pages
+ *
+ * Without these rules a bare URL or a long anchor href renders as a single
+ * unbreakable token that overflows its container and distorts the layout.
+ *
+ * `overflow-wrap: break-word` — allows the browser to break a word (or URL)
+ *   mid-token if no other break opportunity exists. Preferred over
+ *   `word-break: break-all` which breaks *every* word aggressively.
+ * `word-break: break-word` — legacy alias kept for older WebKit browsers.
+ * `hyphens: auto` — adds soft hyphens where the text is broken (requires a
+ *   `lang` attribute on the <html> element to work correctly).
+ *
+ * These rules are scoped to article-like containers so they do not affect
+ * UI chrome (buttons, badges, navigation labels, etc.).
+ * ------------------------------------------------------------------------- */
+article a,
+.prose a,
+.article-body a {
+  overflow-wrap: break-word;
+  word-break: break-word;
+  hyphens: auto;
+}
+
+/* Apply the same treatment to any element that explicitly renders long URLs,
+   e.g. code snippets or hash values displayed in article bodies. */
+article code,
+.prose code,
+.article-body code,
+article pre,
+.prose pre,
+.article-body pre {
+  overflow-wrap: break-word;
+  word-break: break-all; /* break-all is intentional for code/hash blocks */
+  white-space: pre-wrap;
 }
 
 /* Toast entrance animation (used by toast-provider.tsx via `animate-slide-in`).
