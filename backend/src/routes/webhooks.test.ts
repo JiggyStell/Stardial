@@ -81,3 +81,155 @@ describe("webhook route authentication", () => {
     expect(extractWebhookDeliveryId).not.toHaveBeenCalled();
   });
 });
+
+describe("webhook duplicate delivery processing", () => {
+  it("acknowledges an already-completed duplicate delivery idempotently with 200", async () => {
+    const rawBody = '{"event":"payment.completed"}';
+    vi.mocked(processWebhookDelivery).mockResolvedValueOnce({
+      outcome: "duplicate",
+      claim: {
+        claimed: false,
+        deliveryId: "delivery-dup-completed",
+        claimToken: null,
+        status: "completed",
+        attempts: 1,
+      },
+    });
+
+    await request(app)
+      .post("/webhooks/Stripe")
+      .set("x-webhook-signature", "valid-sig")
+      .set("x-webhook-id", "delivery-dup-completed")
+      .set("Content-Type", "application/json")
+      .send(rawBody)
+      .expect(200, { received: true, duplicate: true });
+
+    expect(processWebhookDelivery).toHaveBeenCalledWith(
+      "stripe",
+      "delivery-dup-completed",
+      { event: "payment.completed" },
+      Buffer.from(rawBody)
+    );
+  });
+
+  it("acknowledges an in-flight duplicate redelivery idempotently while status is processing", async () => {
+    vi.mocked(processWebhookDelivery).mockResolvedValueOnce({
+      outcome: "duplicate",
+      claim: {
+        claimed: false,
+        deliveryId: "delivery-in-flight",
+        claimToken: null,
+        status: "processing",
+        attempts: 1,
+      },
+    });
+
+    await request(app)
+      .post("/webhooks/provider")
+      .set("x-webhook-signature", "valid-sig")
+      .set("x-webhook-id", "delivery-in-flight")
+      .set("Content-Type", "application/json")
+      .send('{"event":"payment.pending"}')
+      .expect(200, { received: true, duplicate: true });
+  });
+
+  it("processes the first delivery and marks a repeated request with the same delivery ID as duplicate", async () => {
+    const rawBody = '{"event":"payout.settled","id":"evt_123"}';
+    vi.mocked(processWebhookDelivery)
+      .mockResolvedValueOnce({
+        outcome: "processed",
+        claim: {
+          claimed: true,
+          deliveryId: "delivery-repeat-1",
+          claimToken: "claim-token-1",
+          status: "processing",
+          attempts: 1,
+        },
+      })
+      .mockResolvedValueOnce({
+        outcome: "duplicate",
+        claim: {
+          claimed: false,
+          deliveryId: "delivery-repeat-1",
+          claimToken: null,
+          status: "completed",
+          attempts: 1,
+        },
+      });
+
+    await request(app)
+      .post("/webhooks/provider")
+      .set("x-webhook-signature", "valid-sig")
+      .set("x-webhook-id", "delivery-repeat-1")
+      .set("Content-Type", "application/json")
+      .send(rawBody)
+      .expect(200, { received: true, duplicate: false });
+
+    await request(app)
+      .post("/webhooks/provider")
+      .set("x-webhook-signature", "valid-sig")
+      .set("x-webhook-id", "delivery-repeat-1")
+      .set("Content-Type", "application/json")
+      .send(rawBody)
+      .expect(200, { received: true, duplicate: true });
+
+    expect(processWebhookDelivery).toHaveBeenCalledTimes(2);
+    expect(processWebhookDelivery).toHaveBeenNthCalledWith(
+      1,
+      "provider",
+      "delivery-repeat-1",
+      { event: "payout.settled", id: "evt_123" },
+      Buffer.from(rawBody)
+    );
+    expect(processWebhookDelivery).toHaveBeenNthCalledWith(
+      2,
+      "provider",
+      "delivery-repeat-1",
+      { event: "payout.settled", id: "evt_123" },
+      Buffer.from(rawBody)
+    );
+  });
+
+  it("acknowledges duplicate deliveries identified via x-delivery-id header or payload fallback", async () => {
+    vi.mocked(processWebhookDelivery).mockResolvedValue({
+      outcome: "duplicate",
+      claim: {
+        claimed: false,
+        deliveryId: "delivery-from-header",
+        claimToken: null,
+        status: "completed",
+        attempts: 2,
+      },
+    });
+
+    await request(app)
+      .post("/webhooks/provider")
+      .set("x-webhook-signature", "valid-sig")
+      .set("x-delivery-id", "delivery-from-header")
+      .set("Content-Type", "application/json")
+      .send('{"event":"payment"}')
+      .expect(200, { received: true, duplicate: true });
+
+    expect(processWebhookDelivery).toHaveBeenLastCalledWith(
+      "provider",
+      "delivery-from-header",
+      { event: "payment" },
+      Buffer.from('{"event":"payment"}')
+    );
+
+    vi.mocked(extractWebhookDeliveryId).mockReturnValueOnce("delivery-from-body");
+    await request(app)
+      .post("/webhooks/provider")
+      .set("x-webhook-signature", "valid-sig")
+      .set("Content-Type", "application/json")
+      .send('{"event":"payment","delivery_id":"delivery-from-body"}')
+      .expect(200, { received: true, duplicate: true });
+
+    expect(processWebhookDelivery).toHaveBeenLastCalledWith(
+      "provider",
+      "delivery-from-body",
+      { event: "payment", delivery_id: "delivery-from-body" },
+      Buffer.from('{"event":"payment","delivery_id":"delivery-from-body"}')
+    );
+  });
+});
