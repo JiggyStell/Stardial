@@ -142,6 +142,123 @@ describe("GET /transactions/export", () => {
 });
 
 // ---------------------------------------------------------------------------
+// CSV header stability tests (API-032)
+// ---------------------------------------------------------------------------
+
+const DOCUMENTED_CSV_HEADERS = [
+  "id",
+  "roundId",
+  "recipient",
+  "amount",
+  "token",
+  "timestamp",
+  "txHash",
+  "status",
+] as const;
+
+describe("GET /transactions/export CSV header stability", () => {
+  it("keeps CSV headers in the exact documented order and aligns every data column", async () => {
+    const token = signToken(OWN_ADDRESS);
+    const response = await request(app)
+      .get("/transactions/export?format=csv")
+      .set("Authorization", `Bearer ${token}`);
+
+    expect(response.status).toBe(200);
+    const lines = response.text.split("\r\n").filter((line) => line.length > 0);
+    expect(lines.length).toBe(2);
+
+    const headerColumns = lines[0].split(",");
+    expect(headerColumns).toEqual([...DOCUMENTED_CSV_HEADERS]);
+
+    const dataColumns = lines[1].split(",");
+    expect(dataColumns).toHaveLength(DOCUMENTED_CSV_HEADERS.length);
+    expect(dataColumns[0]).toBe(mockRecords[0].id);
+    expect(dataColumns[1]).toBe(mockRecords[0].roundId);
+    expect(dataColumns[2]).toBe(mockRecords[0].recipient);
+    expect(dataColumns[3]).toBe(mockRecords[0].amount);
+    expect(dataColumns[4]).toBe(mockRecords[0].token);
+    expect(dataColumns[5]).toBe(new Date(mockRecords[0].timestamp * 1000).toISOString());
+    expect(dataColumns[6]).toBe(mockRecords[0].txHash);
+    expect(dataColumns[7]).toBe(mockRecords[0].status);
+  });
+
+  it("emits the exact documented CSV header row even when the export has zero transactions", async () => {
+    mockGetMany.mockResolvedValueOnce([]);
+    const token = signToken(OWN_ADDRESS);
+
+    const response = await request(app)
+      .get("/transactions/export?format=csv")
+      .set("Authorization", `Bearer ${token}`);
+
+    expect(response.status).toBe(200);
+    expect(response.text).toBe(`${DOCUMENTED_CSV_HEADERS.join(",")}\r\n`);
+  });
+
+  it("preserves documented CSV header order across query filters", async () => {
+    const token = signToken(OWN_ADDRESS);
+    const response = await request(app)
+      .get("/transactions/export?format=csv&status=completed&startDate=1700000000&endDate=2000000000")
+      .set("Authorization", `Bearer ${token}`);
+
+    expect(response.status).toBe(200);
+    const [headerLine] = response.text.split("\r\n");
+    expect(headerLine.split(",")).toEqual([...DOCUMENTED_CSV_HEADERS]);
+  });
+
+  it("writes the documented header row exactly once across multi-batch streaming exports", async () => {
+    const firstBatch = Array.from({ length: 500 }, (_, index) => ({
+      ...mockRecords[0],
+      id: `tx-batch1-${index}`,
+      txHash: `hash1-${index}`,
+    }));
+    const secondBatch = [
+      {
+        ...mockRecords[0],
+        id: "tx-batch2-0",
+        txHash: "hash2-0",
+      },
+    ];
+    mockGetMany.mockResolvedValueOnce(firstBatch).mockResolvedValueOnce(secondBatch);
+
+    const token = signToken(OWN_ADDRESS);
+    const response = await request(app)
+      .get("/transactions/export?format=csv")
+      .set("Authorization", `Bearer ${token}`);
+
+    expect(response.status).toBe(200);
+    const lines = response.text.split("\r\n").filter((line) => line.length > 0);
+    expect(lines).toHaveLength(502);
+    expect(lines[0]).toBe(DOCUMENTED_CSV_HEADERS.join(","));
+
+    const headerOccurrences = lines.filter(
+      (line) => line === DOCUMENTED_CSV_HEADERS.join(","),
+    );
+    expect(headerOccurrences).toHaveLength(1);
+    expect(lines[501]).toContain("tx-batch2-0");
+  });
+
+  it("keeps CSV headers unquoted and in order when record fields require escaping or formula neutralization", async () => {
+    mockGetMany.mockResolvedValueOnce([
+      {
+        ...mockRecords[0],
+        id: "tx-special",
+        token: '=SUM(A1:A2),"USDC"',
+      },
+    ]);
+
+    const token = signToken(OWN_ADDRESS);
+    const response = await request(app)
+      .get("/transactions/export?format=csv")
+      .set("Authorization", `Bearer ${token}`);
+
+    expect(response.status).toBe(200);
+    const lines = response.text.split("\r\n").filter((line) => line.length > 0);
+    expect(lines[0]).toBe(DOCUMENTED_CSV_HEADERS.join(","));
+    expect(lines[1]).toContain('"\'=SUM(A1:A2),""USDC"""');
+  });
+});
+
+// ---------------------------------------------------------------------------
 // drainWrite() unit tests (issue #33: backpressure handling)
 // ---------------------------------------------------------------------------
 //
