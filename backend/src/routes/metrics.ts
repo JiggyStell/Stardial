@@ -224,6 +224,9 @@ lines.push(`sse_disconnects_total ${getSseDisconnectsTotal()}`);
  */
 metricsRouter.get("/", (_req, res) => {
   res.setHeader("Content-Type", "text/plain; version=0.0.4; charset=utf-8");
+  res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+  res.setHeader("Pragma", "no-cache");
+  res.setHeader("Expires", "0");
   res.send(`${formatPrometheusMetrics()}\n`);
 });
 
