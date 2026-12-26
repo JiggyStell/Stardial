@@ -46,6 +46,15 @@ describe("GET /metrics", () => {
     expect(res.text).toContain("stardial_idempotency_replays_total 0");
   });
 
+  it("sets no-cache headers so metrics responses are not cached by browsers", async () => {
+    const res = await request(app).get("/metrics");
+
+    expect(res.status).toBe(200);
+    expect(res.headers["cache-control"]).toBe("no-store, no-cache, must-revalidate");
+    expect(res.headers["pragma"]).toBe("no-cache");
+    expect(res.headers["expires"]).toBe("0");
+  });
+
   it("exposes bounded RPC retry budget series (Issue #1089)", async () => {
     recordRpcRetryBudget("getAccount", "rpc", 3, 1, false);
     recordRpcRetryBudget("getAccount", "rpc", 3, 3, true);
